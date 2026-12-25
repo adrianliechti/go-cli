@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -9,12 +10,23 @@ import (
 )
 
 func main() {
-	// Check for light theme flag
-	for _, arg := range os.Args[1:] {
-		if arg == "--light" || arg == "-l" {
-			cli.SetLightTheme()
-			break
-		}
+	app := cli.Command{
+		Usage:                 "Try the interactive prompts, spinner, and table",
+		EnableShellCompletion: true,
+		Flags: []cli.Flag{
+			cli.BoolFlag{Name: "light", Aliases: []string{"l"}, Usage: "use the light theme"},
+		},
+		ValidateArgs: cli.ExactArgs(0),
+		Action:       demo,
+	}
+	if err := app.Run(context.Background(), os.Args); err != nil {
+		cli.Fatal(err)
+	}
+}
+
+func demo(_ context.Context, cmd *cli.Command) error {
+	if cmd.Bool("light") {
+		cli.SetLightTheme()
 	}
 
 	cli.Title("CLI Demo")
@@ -23,7 +35,7 @@ func main() {
 	// Input demo
 	name, err := cli.Input("What is your name?", "anonymous")
 	if err != nil {
-		cli.Fatal("Input error:", err)
+		return fmt.Errorf("input: %w", err)
 	}
 
 	// Select demo with filtering
@@ -44,24 +56,24 @@ func main() {
 
 	_, color, err := cli.Select("Pick your favorite color (type to filter):", colors)
 	if err != nil {
-		cli.Fatal("Select error:", err)
+		return fmt.Errorf("select: %w", err)
 	}
 
 	// Confirm demo
 	confirmed, err := cli.Confirm("Do you want to continue?", true)
 	if err != nil {
-		cli.Fatal("Confirm error:", err)
+		return fmt.Errorf("confirm: %w", err)
 	}
 
 	if !confirmed {
 		cli.Warn("Cancelled by user")
-		return
+		return nil
 	}
 
 	// Text demo
 	description, err := cli.Text("Enter a description:", "")
 	if err != nil {
-		cli.Fatal("Text error:", err)
+		return fmt.Errorf("text: %w", err)
 	}
 
 	// File demo
@@ -71,7 +83,7 @@ func main() {
 			cli.Warn("File selection skipped")
 			file = "(none)"
 		} else {
-			cli.Fatal("File error:", err)
+			return fmt.Errorf("file: %w", err)
 		}
 	}
 
@@ -83,7 +95,7 @@ func main() {
 		return nil
 	})
 	if err != nil {
-		cli.Fatal("Run error:", err)
+		return err
 	}
 
 	cli.Done("Processing complete")
@@ -106,6 +118,7 @@ func main() {
 	fmt.Println()
 
 	cli.Info("Thank you for trying the CLI demo!")
+	return nil
 }
 
 func truncate(s string, maxLen int) string {
