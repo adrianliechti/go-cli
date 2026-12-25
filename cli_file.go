@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 // fileEntry represents a file or directory in the browser
@@ -33,340 +33,169 @@ func isRootDir(path string) bool {
 	return path == "/"
 }
 
+func fileEntries(dir string, types []string) []fileEntry {
+	var dirs, files []fileEntry
+	entries, _ := os.ReadDir(dir)
+	for _, f := range entries {
+		name := f.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		entry := fileEntry{name: name, path: filepath.Join(dir, name), isDir: f.IsDir()}
+		if f.IsDir() {
+			dirs = append(dirs, entry)
+			continue
+		}
+		ext := filepath.Ext(name)
+		if len(types) == 0 || slices.ContainsFunc(types, func(t string) bool { return strings.EqualFold(t, ext) }) {
+			files = append(files, entry)
+		}
+	}
+	byName := func(a, b fileEntry) int {
+		return strings.Compare(searchText(a.name), searchText(b.name))
+	}
+	slices.SortFunc(dirs, byName)
+	slices.SortFunc(files, byName)
+	if !isRootDir(dir) {
+		dirs = slices.Insert(dirs, 0, fileEntry{name: "..", path: filepath.Dir(dir), isDir: true})
+	}
+	return append(dirs, files...)
+}
+
+func (e fileEntry) row(selected bool) string {
+	name := termtext.Strip(e.name)
+	prefix, icon, style := "  ", "  ", themeText
+	if e.isDir {
+		icon, style = "▸ ", themeAccent
+		if name != ".." {
+			name += "/"
+		}
+	}
+	if selected {
+		prefix, style = themeSuccess("> "), themeSuccess
+	}
+	return prefix + icon + style(name)
+}
+
+// File browses files in the current directory. Types is a list of allowed
+// extensions including the dot, or nil for all files.
 func File(label string, types []string) (string, error) {
-	var result string
-
-	err := withRawMode(func() error {
-		// Start in current directory
-		currentDir, err := os.Getwd()
-		if err != nil {
-			currentDir = "."
-		}
-
-		selectedIdx := 0
-		scrollOffset := 0
-		maxVisible := 12
-		filter := ""
-		lastLineCount := 0
-
-		// Hide cursor during selection
-		fmt.Print(escHideCursor)
-		defer fmt.Print(escShowCursor)
-
-		// Helper to navigate to a new directory
-		navigateToDir := func(dir string) {
-			currentDir = dir
-			filter = ""
-			selectedIdx = 0
-			scrollOffset = 0
-		}
-
-		// Read directory contents
-		readDir := func(dir string) []fileEntry {
-			entries := []fileEntry{}
-
-			// Add parent directory option if not at root
-			if !isRootDir(dir) {
-				entries = append(entries, fileEntry{
-					name:  "..",
-					path:  filepath.Dir(dir),
-					isDir: true,
-				})
-			}
-
-			files, err := os.ReadDir(dir)
-			if err != nil {
-				return entries
-			}
-
-			// Separate directories and files for sorting
-			var dirs, regularFiles []fileEntry
-			for _, f := range files {
-				// Skip hidden files
-				if strings.HasPrefix(f.Name(), ".") {
-					continue
-				}
-
-				fullPath := filepath.Join(dir, f.Name())
-				entry := fileEntry{
-					name:  f.Name(),
-					path:  fullPath,
-					isDir: f.IsDir(),
-				}
-
-				if f.IsDir() {
-					dirs = append(dirs, entry)
-				} else {
-					// Filter by extension if types specified
-					if len(types) > 0 {
-						ext := strings.ToLower(filepath.Ext(f.Name()))
-						match := false
-						for _, t := range types {
-							if ext == strings.ToLower(t) {
-								match = true
-								break
-							}
-						}
-						if !match {
-							continue
-						}
-					}
-					regularFiles = append(regularFiles, entry)
-				}
-			}
-
-			// Sort directories and files alphabetically
-			sort.Slice(dirs, func(i, j int) bool {
-				return strings.ToLower(dirs[i].name) < strings.ToLower(dirs[j].name)
-			})
-			sort.Slice(regularFiles, func(i, j int) bool {
-				return strings.ToLower(regularFiles[i].name) < strings.ToLower(regularFiles[j].name)
-			})
-
-			entries = append(entries, dirs...)
-			entries = append(entries, regularFiles...)
-			return entries
-		}
-
-		allEntries := readDir(currentDir)
-		filteredEntries := allEntries
-
-		// Filter entries by search term
-		filterEntries := func() {
-			if filter == "" {
-				filteredEntries = allEntries
-			} else {
-				filteredEntries = []fileEntry{}
-				lowerFilter := strings.ToLower(filter)
-				for _, e := range allEntries {
-					if strings.Contains(strings.ToLower(e.name), lowerFilter) {
-						filteredEntries = append(filteredEntries, e)
-					}
-				}
-			}
-			if selectedIdx >= len(filteredEntries) {
-				selectedIdx = len(filteredEntries) - 1
-			}
-			if selectedIdx < 0 {
-				selectedIdx = 0
-			}
-		}
-
-		clearPrevious := func() {
-			for i := 0; i < lastLineCount; i++ {
-				fmt.Print("\033[A")
-				fmt.Print("\r\033[K")
-			}
-		}
-
-		redraw := func() {
-			lineCount := 0
-
-			// Print label
-			prompt := themeAccent(bold(label))
-			if len(types) > 0 {
-				prompt += " " + themeSubtle("("+strings.Join(types, ", ")+")")
-			}
-			fmt.Print("\r\033[K" + prompt + "\r\n")
-			lineCount++
-
-			// Print current path
-			displayPath := currentDir
-			home, _ := os.UserHomeDir()
-			if home != "" && strings.HasPrefix(displayPath, home) {
-				displayPath = "~" + displayPath[len(home):]
-			}
-			fmt.Print("\r\033[K" + themeMuted("▸ ") + themeText(displayPath) + "\r\n")
-			lineCount++
-
-			// Print filter line if active
-			if filter != "" {
-				fmt.Print("\r\033[K" + themeMuted("/ ") + themeText(filter) + "\r\n")
-				lineCount++
-			}
-
-			// Handle empty directory
-			if len(filteredEntries) == 0 {
-				fmt.Print("\r\033[K" + themeMuted("  (empty)") + "\r\n")
-				lineCount++
-			} else {
-				// Adjust scroll offset
-				if selectedIdx < scrollOffset {
-					scrollOffset = selectedIdx
-				}
-				if selectedIdx >= scrollOffset+maxVisible {
-					scrollOffset = selectedIdx - maxVisible + 1
-				}
-
-				// Print entries
-				visibleEnd := scrollOffset + maxVisible
-				if visibleEnd > len(filteredEntries) {
-					visibleEnd = len(filteredEntries)
-				}
-
-				// Show scroll indicator at top
-				if scrollOffset > 0 {
-					fmt.Print("\r\033[K" + themeMuted("  ↑ more items above") + "\r\n")
-					lineCount++
-				}
-
-				for i := scrollOffset; i < visibleEnd; i++ {
-					entry := filteredEntries[i]
-					fmt.Print("\r\033[K")
-
-					prefix := "  "
-					if i == selectedIdx {
-						prefix = themeSuccess("> ")
-					}
-
-					icon := "  "
-					if entry.isDir {
-						icon = "▸ "
-					}
-
-					name := entry.name
-					if entry.isDir && entry.name != ".." {
-						name += "/"
-					}
-
-					if i == selectedIdx {
-						fmt.Print(prefix + icon + themeSuccess(name))
-					} else {
-						if entry.isDir {
-							fmt.Print(prefix + icon + themeAccent(name))
-						} else {
-							fmt.Print(prefix + icon + themeText(name))
-						}
-					}
-					fmt.Print("\r\n")
-					lineCount++
-				}
-
-				// Show scroll indicator at bottom
-				if visibleEnd < len(filteredEntries) {
-					fmt.Print("\r\033[K" + themeMuted("  ↓ more items below") + "\r\n")
-					lineCount++
-				}
-			}
-
-			// Print help
-			fmt.Print("\r\033[K" + themeMuted("↑/↓ navigate • Enter select • ← parent • → enter dir • Type to filter • Esc clear") + "\r\n")
-			lineCount++
-
-			lastLineCount = lineCount
-		}
-
-		// Initial draw
-		redraw()
-
-		for {
-			key, char, err := readKey(os.Stdin)
-			if err != nil {
-				return err
-			}
-
-			switch key {
-			case keyCtrlC:
-				clearPrevious()
-				return ErrUserAborted
-
-			case keyEnter:
-				if len(filteredEntries) > 0 {
-					entry := filteredEntries[selectedIdx]
-					if entry.isDir {
-						// Navigate into directory
-						navigateToDir(entry.path)
-						allEntries = readDir(currentDir)
-						filteredEntries = allEntries
-					} else {
-						// Select file
-						result = entry.path
-						clearPrevious()
-						// Show final selection
-						prompt := themeAccent(bold(label))
-						if len(types) > 0 {
-							prompt += " " + themeSubtle("("+strings.Join(types, ", ")+")")
-						}
-						fmt.Print("\r\033[K" + prompt + "\r\n")
-						fmt.Print("\r\033[K" + themeSuccess("> ") + themeText(result) + "\r\n")
-						return nil
-					}
-				}
-
-			case keyUp:
-				if selectedIdx > 0 {
-					selectedIdx--
-				}
-
-			case keyDown:
-				if len(filteredEntries) > 0 && selectedIdx < len(filteredEntries)-1 {
-					selectedIdx++
-				}
-
-			case keyLeft:
-				// Go to parent directory
-				if !isRootDir(currentDir) {
-					navigateToDir(filepath.Dir(currentDir))
-					allEntries = readDir(currentDir)
-					filteredEntries = allEntries
-				}
-
-			case keyRight:
-				// Enter directory if selected
-				if len(filteredEntries) > 0 {
-					entry := filteredEntries[selectedIdx]
-					if entry.isDir {
-						navigateToDir(entry.path)
-						allEntries = readDir(currentDir)
-						filteredEntries = allEntries
-					}
-				}
-
-			case keyBackspace:
-				if len(filter) > 0 {
-					_, size := utf8.DecodeLastRuneInString(filter)
-					filter = filter[:len(filter)-size]
-					filterEntries()
-				}
-
-			case keyEscape:
-				filter = ""
-				filterEntries()
-
-			case keyHome:
-				// Go to home directory
-				home, err := os.UserHomeDir()
-				if err == nil {
-					navigateToDir(home)
-					allEntries = readDir(currentDir)
-					filteredEntries = allEntries
-				}
-
-			default:
-				if char != 0 && char >= 32 {
-					filter += string(char)
-					filterEntries()
-				}
-			}
-
-			clearPrevious()
-			redraw()
-		}
+	return withRawMode(func(p *prompt) (string, error) {
+		return p.file(label, types)
 	})
+}
 
+func (view *prompt) file(label string, types []string) (string, error) {
+	view.write(escHideCursor)
+	defer view.write(escShowCursor)
+	home, _ := os.UserHomeDir()
+	dir, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
+	prompt := themeAccent(bold(label))
+	if len(types) > 0 {
+		prompt += " " + themeSubtle("("+strings.Join(types, ", ")+")")
+	}
+	var filter string
+	var cursor, offset int
+	var all, entries []fileEntry
+	navigate := func(path string) {
+		dir, filter, cursor, offset = path, "", 0, 0
+		all = fileEntries(dir, types)
+		entries = all
+	}
+	search := func(query string) {
+		filter, cursor, offset = query, 0, 0
+		needle := searchText(query)
+		entries = nil
+		for _, e := range all {
+			if strings.Contains(searchText(e.name), needle) {
+				entries = append(entries, e)
+			}
+		}
+	}
 
-	return result, nil
+	navigate(dir)
+	for {
+		view.start()
+		if view.height > 2 {
+			view.line(prompt)
+		}
+		path := dir
+		if home != "" && (dir == home || strings.HasPrefix(dir, home+string(os.PathSeparator))) {
+			path = "~" + dir[len(home):]
+		}
+		if view.height > 3 {
+			view.line(themeMuted("▸ ") + themeText(tailText(singleLine(termtext.Strip(path)), view.width-2)))
+		}
+		if filter != "" && view.height-view.lines > 1 {
+			view.line(themeMuted("/ ") + themeText(tailText(filter, view.width-2)))
+		}
+		rows := min(12, max(1, view.height-view.lines-1))
+		var end int
+		offset, end = window(len(entries), cursor, offset, rows)
+		for i := offset; i < end; i++ {
+			view.line(entries[i].row(i == cursor))
+		}
+		if len(entries) == 0 {
+			view.line(themeMuted("  (empty)"))
+		}
+		hint := "↑/↓ navigate • Enter select • ← parent • → enter dir • Type to filter • Esc clear"
+		if len(entries) > rows {
+			hint = pageInfo(offset, end, len(entries)) + " • " + hint
+		}
+		view.line(themeMuted(hint))
+
+		event, err := view.read()
+		if err != nil {
+			return "", err
+		}
+		switch event.key {
+		case keyEnter, keyRight:
+			if len(entries) == 0 {
+				continue
+			}
+			entry := entries[cursor]
+			if entry.isDir {
+				navigate(entry.path)
+			} else if event.key == keyEnter {
+				result := entry.path
+				view.clear()
+				view.line(prompt)
+				view.line(themeSuccess("> ") + themeText(tailText(singleLine(termtext.Strip(result)), view.width-2)))
+				return result, nil
+			}
+		case keyUp:
+			cursor = max(0, cursor-1)
+		case keyDown:
+			cursor = max(0, min(len(entries)-1, cursor+1))
+		case keyPageUp:
+			cursor = max(0, cursor-rows)
+		case keyPageDown:
+			cursor = max(0, min(len(entries)-1, cursor+rows))
+		case keyLeft:
+			if !isRootDir(dir) {
+				navigate(filepath.Dir(dir))
+			}
+		case keyHome:
+			if home != "" {
+				navigate(home)
+			}
+		case keyPaste:
+			search(filter + strings.Join(strings.Fields(event.paste), " "))
+		case keyBackspace:
+			search(termtext.TrimLast(filter))
+		case keyEscape, keyCtrlU:
+			search("")
+		default:
+			if event.char >= 32 {
+				search(filter + string(event.char))
+			}
+		}
+	}
 }
 
 func MustFile(label string, types []string) string {
-	value, err := File(label, types)
-
-	if err != nil {
-		Fatal(err)
-	}
-
-	return value
+	return must(File(label, types))
 }

@@ -22,7 +22,7 @@ type Command struct {
 	Name        string
 	Aliases     []string
 	Usage       string
-	UsageText   string
+	UsageText   string // override usage lines, including the heading if prefixed with "Usage:"
 	ArgsUsage   string
 	Description string
 	Category    string
@@ -47,6 +47,10 @@ type Command struct {
 	SkipFlagParsing       bool // forward the entire argument list unchanged
 	StopOnNthArg          *int // forward everything after this many positionals
 
+	// StrictFlagNames requires --long and -x, allowing groups like -it.
+	// A bare built-in help flag ends parsing. Subcommands inherit this mode.
+	StrictFlagNames bool
+
 	Reader    io.Reader
 	Writer    io.Writer
 	ErrWriter io.Writer
@@ -56,6 +60,7 @@ type Command struct {
 	set         *flag.FlagSet
 	flags       []*boundFlag
 	dash        int
+	group       bool
 	showHelp    bool
 	showVersion bool
 }
@@ -63,37 +68,22 @@ type Command struct {
 // Run takes a complete argument vector, including the executable name.
 // Help and version requests write to Writer and return nil. All errors are
 // returned to the caller, who decides how to report them and when to exit.
-func (c Command) Run(ctx context.Context, argv []string) (err error) {
+func (c Command) Run(ctx context.Context, argv []string) error {
 	if len(argv) > 0 {
 		if c.Name == "" {
 			c.Name = filepath.Base(argv[0])
 		}
 		argv = argv[1:]
 	}
-	root, err := c.prepare(nil)
-	if err != nil {
-		return err
-	}
-	cmd, err := root.parse(argv)
+	return c.RunArgs(ctx, argv)
+}
+
+// RunArgs runs a command after the caller has consumed the executable or
+// subcommand name. Set Name to the full invocation to use in help and errors.
+func (c Command) RunArgs(ctx context.Context, args []string) (err error) {
+	cmd, err := c.parseArgs(args, true)
 	if err != nil || cmd == nil {
 		return err
-	}
-	if cmd.isCompletion() {
-		return root.completion(cmd)
-	}
-	if cmd.Action == nil {
-		return ShowCommandHelp(cmd)
-	}
-
-	for _, f := range cmd.flags {
-		if f.required && f.count == 0 {
-			return fmt.Errorf("%s: required flag %s is missing", cmd.FullName(), flagName(f.Name))
-		}
-	}
-	if cmd.ValidateArgs != nil {
-		if err := cmd.ValidateArgs(cmd.Args()); err != nil {
-			return fmt.Errorf("%s: %w", cmd.FullName(), err)
-		}
 	}
 	for _, node := range slices.Backward(cmd.Lineage()) {
 		if node.Before != nil {
@@ -113,9 +103,53 @@ func (c Command) Run(ctx context.Context, argv []string) (err error) {
 	return cmd.Action(ctx, cmd)
 }
 
+// Parse takes arguments without the executable name. It returns the selected
+// command after checking required flags and ValidateArgs, without running
+// Before, Action, or After. No Action is required. Successful help, version,
+// and shell completion requests write to Writer and return [flag.ErrHelp].
+func (c Command) Parse(args []string) (*Command, error) {
+	cmd, err := c.parseArgs(args, false)
+	if cmd == nil && err == nil {
+		return nil, flag.ErrHelp
+	}
+	return cmd, err
+}
+
+func (c Command) parseArgs(args []string, helpIfNoAction bool) (*Command, error) {
+	root, err := c.prepare(nil)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := root.parse(args)
+	if err != nil || cmd == nil {
+		return nil, err
+	}
+	if cmd.isCompletion() {
+		return nil, root.completion(cmd)
+	}
+	if helpIfNoAction && cmd.Action == nil {
+		return nil, ShowCommandHelp(cmd)
+	}
+
+	for _, f := range cmd.flags {
+		if err := f.resolve(); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmd.FullName(), err)
+		}
+	}
+	if cmd.ValidateArgs != nil {
+		if err := cmd.ValidateArgs(cmd.Args()); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmd.FullName(), err)
+		}
+	}
+	return cmd, nil
+}
+
 func (c Command) prepare(parent *Command) (*Command, error) {
 	c.parent = parent
 	c.dash = -1
+	// Adding shell completion must not turn a standalone parser into a
+	// command group that rejects ordinary positional arguments.
+	c.group = c.Action == nil && len(c.Commands) > 0
 	if parent == nil {
 		if c.Name == "" {
 			c.Name = filepath.Base(os.Args[0])
@@ -127,6 +161,7 @@ func (c Command) prepare(parent *Command) (*Command, error) {
 		c.HideHelp = c.HideHelp || parent.HideHelp
 		c.HideHelpCommand = c.HideHelpCommand || parent.HideHelpCommand
 		c.Suggest = c.Suggest || parent.Suggest
+		c.StrictFlagNames = c.StrictFlagNames || parent.StrictFlagNames
 		if c.Reader == nil {
 			c.Reader = parent.Reader
 		}

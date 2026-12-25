@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/adrianliechti/go-cli"
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 func main() {
@@ -14,6 +16,7 @@ func main() {
 		Usage:                 "Try the interactive prompts, spinner, and table",
 		EnableShellCompletion: true,
 		Flags: []cli.Flag{
+			cli.BoolFlag{Name: "multi", Usage: "pick multiple favorite colors"},
 			cli.BoolFlag{Name: "light", Aliases: []string{"l"}, Usage: "use the light theme"},
 		},
 		ValidateArgs: cli.ExactArgs(0),
@@ -54,9 +57,18 @@ func demo(_ context.Context, cmd *cli.Command) error {
 		"Gray",
 	}
 
-	_, color, err := cli.Select("Pick your favorite color (type to filter):", colors)
-	if err != nil {
-		return fmt.Errorf("select: %w", err)
+	var color string
+	if cmd.Bool("multi") {
+		_, picked, err := cli.MultiSelect("Pick your favorite colors", colors)
+		if err != nil {
+			return fmt.Errorf("multi-select: %w", err)
+		}
+		color = strings.Join(picked, ", ")
+	} else {
+		_, color, err = cli.Select("Pick your favorite color (type to filter):", colors)
+		if err != nil {
+			return fmt.Errorf("select: %w", err)
+		}
 	}
 
 	// Confirm demo
@@ -110,7 +122,7 @@ func demo(_ context.Context, cmd *cli.Command) error {
 	rows := [][]string{
 		{"Name", name},
 		{"Favorite Color", color},
-		{"Description", truncate(description, 40)},
+		{"Description", termtext.Truncate(description, 40, "...")},
 		{"Config File", file},
 	}
 
@@ -119,11 +131,4 @@ func demo(_ context.Context, cmd *cli.Command) error {
 
 	cli.Info("Thank you for trying the CLI demo!")
 	return nil
-}
-
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
 }

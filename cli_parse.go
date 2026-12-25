@@ -10,6 +10,16 @@ type commandLine struct {
 	flags, args []string
 	next        []string
 	dash        int
+	stopped     bool
+	actionOnly  *boundFlag
+}
+
+func (line *commandLine) addFlag(f *boundFlag, word string) {
+	line.flags = append(line.flags, word)
+	line.stopped = line.stopped || f.stopParsing
+	if f.actionOnly && line.actionOnly == nil {
+		line.actionOnly = f
+	}
 }
 
 func (c *Command) passthrough(n int) bool {
@@ -21,27 +31,27 @@ func (c *Command) passthrough(n int) bool {
 // applying any values (a flag.Func may have side effects).
 func (c *Command) scan(words []string) (commandLine, error) {
 	line := commandLine{dash: -1}
-	for len(words) > 0 {
+	// A shell query must never reach a passthrough action. Once parsing has
+	// stopped, even a word spelled "completion" belongs to the guest.
+	if c.parent == nil && c.EnableShellCompletion && len(words) > 0 && words[0] == "completion" {
+		line.next = words
+		return line, nil
+	}
+	line.stopped = c.passthrough(0)
+	for len(words) > 0 && !line.stopped {
 		word := words[0]
 		switch {
-		case c.parent == nil && c.EnableShellCompletion && len(line.args) == 0 && word == "completion":
-			// A shell query must never reach a passthrough action.
-			line.next = words
-			return line, nil
-		case c.passthrough(len(line.args)):
-			line.args = append(line.args, words...)
-			return line, nil
 		case word == "--":
 			line.dash = len(line.args)
-			line.args = append(line.args, words[1:]...)
-			return line, nil
+			line.stopped = true
+			words = words[1:]
 		case len(word) > 1 && word[0] == '-':
 			if line.flags == nil {
 				// Allow one extra word for the separator before positionals.
 				line.flags = make([]string, 0, len(words)+len(line.args)+1)
 			}
 			var err error
-			line.flags, words, err = c.takeFlag(line.flags, words)
+			words, err = c.takeFlag(&line, words)
 			if err != nil {
 				return line, err
 			}
@@ -51,15 +61,17 @@ func (c *Command) scan(words []string) (commandLine, error) {
 		default:
 			line.args = append(line.args, word)
 			words = words[1:]
+			line.stopped = c.passthrough(len(line.args))
 		}
 	}
+	line.args = append(line.args, words...)
 	return line, nil
 }
 
 // A command can have both an action and children. A matching first
 // positional selects a child. Otherwise it belongs to the action.
 func (c *Command) isSubcommand(word string) bool {
-	return len(c.Commands) > 0 && (c.Action == nil || c.Command(word) != nil || word == "help" && c.hasHelpCommand())
+	return c.group || c.Command(word) != nil || word == "help" && c.hasHelpCommand()
 }
 
 // FlagSet.Parse stops at the first positional argument. Keep flags in
@@ -97,6 +109,9 @@ func (c *Command) parse(words []string) (*Command, error) {
 	if child == nil {
 		return nil, c.unknownCommand(words[0])
 	}
+	if f := line.actionOnly; f != nil {
+		return nil, fmt.Errorf("%s: flag %s cannot be used with subcommand %q", c.FullName(), flagName(f.Name), child.Name)
+	}
 	next, err := child.prepare(c)
 	if err != nil {
 		return nil, err
@@ -104,24 +119,31 @@ func (c *Command) parse(words []string) (*Command, error) {
 	return next.parse(words[1:])
 }
 
-// Prefer an exact Go flag name (-output or --output) over interpreting
-// a single dash as a group of short options (-vofile).
-func (c *Command) takeFlag(input, words []string) ([]string, []string, error) {
+// By default an exact Go flag name (-output or --output) takes precedence
+// over a group of short options (-vofile). StrictFlagNames reserves a single
+// dash for short options, even if the whole word matches a long name.
+func (c *Command) takeFlag(line *commandLine, words []string) ([]string, error) {
 	word, rest := words[0], words[1:]
 	body, long := strings.CutPrefix(word[1:], "-")
 	name, _, attached := strings.Cut(body, "=")
 	f := c.lookup(name)
-	if f == nil && !long && len(name) > 1 {
+	if c.StrictFlagNames && long && utf8.RuneCountInString(name) == 1 {
+		return nil, c.unknownFlag("--" + name)
+	}
+	if !long && len(name) > 1 && (f == nil || c.StrictFlagNames) {
 		for len(body) > 0 {
 			_, n := utf8.DecodeRuneInString(body)
 			short := body[:n]
 			f = c.lookup(short)
 			if f == nil {
-				return nil, nil, c.unknownFlag(name)
+				if c.StrictFlagNames {
+					return nil, c.unknownFlag("-" + short)
+				}
+				return nil, c.unknownFlag(flagName(name))
 			}
 			body = body[n:]
 			word = "-" + short
-			if len(body) == 0 {
+			if len(body) == 0 || f.immediateHelp && body[0] != '=' {
 				attached = false
 				break
 			}
@@ -135,21 +157,26 @@ func (c *Command) takeFlag(input, words []string) ([]string, []string, error) {
 				attached = true
 				break
 			}
-			input = append(input, word)
+			line.addFlag(f, word)
 		}
 	}
 	if f == nil {
-		return nil, nil, c.unknownFlag(name)
+		return nil, c.unknownFlag(flagName(name))
 	}
-	input = append(input, word)
+	line.addFlag(f, word)
+	// A bare help request ends a strict command even if invalid arguments
+	// follow. A user-defined -h (for example, hostname) is an ordinary flag.
+	if f.immediateHelp && !attached {
+		line.stopped = true
+	}
 	if !attached && !f.IsBoolFlag() {
 		if len(rest) == 0 {
-			return nil, nil, fmt.Errorf("%s: flag %s requires a value", c.FullName(), word)
+			return nil, fmt.Errorf("%s: flag %s requires a value", c.FullName(), word)
 		}
-		input = append(input, rest[0])
+		line.flags = append(line.flags, rest[0])
 		rest = rest[1:]
 	}
-	return input, rest, nil
+	return rest, nil
 }
 
 func (c *Command) unknownFlag(name string) error {
@@ -157,7 +184,6 @@ func (c *Command) unknownFlag(name string) error {
 	if c.Suggest {
 		choices = c.flagNames()
 	}
-	name = flagName(name)
 	return fmt.Errorf("%s: unknown flag %q%s", c.FullName(), name, suggestion(name, choices))
 }
 
@@ -184,10 +210,10 @@ func distance(a, b string) int {
 	for j := range row {
 		row[j] = j
 	}
-	for i := 0; i < len(a); i++ {
+	for i := range len(a) {
 		diag := row[0]
 		row[0]++
-		for j := 0; j < len(b); j++ {
+		for j := range len(b) {
 			cost := 0
 			if a[i] != b[j] {
 				cost = 1

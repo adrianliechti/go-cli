@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 // Prompts and status lines start with a one-character mark in the same
@@ -14,15 +15,6 @@ import (
 func markAsk() string  { return themeAccent("?") }
 func markDone() string { return themeSuccess("✓") }
 func markFail() string { return themeError("✗") }
-
-// answered replaces the current prompt line with its summary.
-func answered(label, value string) {
-	line := "\r\033[K" + markDone() + " "
-	if label != "" {
-		line += bold(label) + "  "
-	}
-	fmt.Print(line + themeText(value) + "\r\n")
-}
 
 // Done prints a finished step: "✓ text".
 func Done(text string) {
@@ -39,7 +31,7 @@ func Failed(text string) {
 func Fields(rows [][2]string) {
 	width := 0
 	for _, r := range rows {
-		width = max(width, utf8.RuneCountInString(r[0]))
+		width = max(width, termtext.Width(r[0]))
 	}
 	for _, r := range rows {
 		fmt.Println("  " + themeMuted(pad(r[0], width)) + "  " + themeText(r[1]))
@@ -47,7 +39,7 @@ func Fields(rows [][2]string) {
 }
 
 func pad(s string, width int) string {
-	return s + strings.Repeat(" ", max(0, width-utf8.RuneCountInString(s)))
+	return s + strings.Repeat(" ", max(0, width-termtext.Width(s)))
 }
 
 // splitItem separates a Select item's value from its optional description,

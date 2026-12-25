@@ -1,71 +1,41 @@
 package cli
 
-import (
-	"fmt"
-	"os"
-)
-
+// Confirm accepts y, n or Enter for the default. Bracketed pastes are ignored.
 func Confirm(label string, defaultValue bool) (bool, error) {
-	var result bool
-
-	err := withRawMode(func() error {
-		redraw := func() {
-			fmt.Print("\r\033[K")
-			hint := "(y/N)"
-			if defaultValue {
-				hint = "(Y/n)"
-			}
-			fmt.Print(markAsk() + " " + themeAccent(bold(label)) + " " + themeSubtle(hint) + "  ")
-		}
-
-		redraw()
-
-		for {
-			key, char, err := readKey(os.Stdin)
-			if err != nil {
-				return err
-			}
-
-			switch key {
-			case keyCtrlC:
-				fmt.Print("\r\033[K")
-				return ErrUserAborted
-
-			case keyEnter:
-				result = defaultValue
-				answered(label, yesNo(result))
-				return nil
-
-			default:
-				if char == 'y' || char == 'Y' {
-					result = true
-					answered(label, yesNo(result))
-					return nil
-				}
-				if char == 'n' || char == 'N' {
-					result = false
-					answered(label, yesNo(result))
-					return nil
-				}
-			}
-		}
+	return withRawMode(func(p *prompt) (bool, error) {
+		return p.confirm(label, defaultValue)
 	})
+}
 
-	if err != nil {
-		return false, err
+func (p *prompt) confirm(label string, defaultValue bool) (bool, error) {
+	hint := "(y/N)"
+	if defaultValue {
+		hint = "(Y/n)"
 	}
+	p.start()
+	p.write("\r" + escClearRight + markAsk() + " " + themeAccent(bold(label)) + " " + themeSubtle(hint) + "  ")
 
-	return result, nil
+	for {
+		event, err := p.read()
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case event.key == keyEnter:
+			p.answered(label, yesNo(defaultValue))
+			return defaultValue, nil
+		case event.char == 'y' || event.char == 'Y':
+			p.answered(label, "yes")
+			return true, nil
+		case event.char == 'n' || event.char == 'N':
+			p.answered(label, "no")
+			return false, nil
+		}
+	}
 }
 
 func MustConfirm(label string, defaultValue bool) bool {
-	value, err := Confirm(label, defaultValue)
-
-	if err != nil {
-		Fatal(err)
-	}
-
-	return value
+	return must(Confirm(label, defaultValue))
 }
 
 func yesNo(v bool) string {

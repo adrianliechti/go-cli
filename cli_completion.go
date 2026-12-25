@@ -53,11 +53,11 @@ func (c *Command) complete(words []string, w io.Writer) error {
 	}
 	for {
 		line, err := c.scan(words)
-		if err != nil || line.dash >= 0 || c.passthrough(len(line.args)) {
+		if err != nil || line.stopped {
 			return nil
 		}
 		if len(line.next) == 0 {
-			if len(line.args) > 0 && !strings.HasPrefix(prefix, "-") {
+			if (len(line.args) > 0 || line.actionOnly != nil) && !strings.HasPrefix(prefix, "-") {
 				return nil
 			}
 			break
@@ -66,6 +66,9 @@ func (c *Command) complete(words []string, w io.Writer) error {
 		words = line.next[1:]
 		if name == "help" && c.hasHelpCommand() {
 			continue
+		}
+		if line.actionOnly != nil {
+			return nil
 		}
 		child := c.Command(name)
 		if child == nil {

@@ -2,8 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 // Box drawing characters
@@ -21,7 +24,12 @@ const (
 	boxCross       = "┼"
 )
 
+// Table prints a grid with columns sized in display cells.
 func Table(headers []string, rows [][]string) {
+	writeTable(os.Stdout, headers, rows)
+}
+
+func writeTable(out io.Writer, headers []string, rows [][]string) {
 	if len(headers) == 0 {
 		return
 	}
@@ -29,18 +37,12 @@ func Table(headers []string, rows [][]string) {
 	// Calculate column widths
 	colWidths := make([]int, len(headers))
 	for i, h := range headers {
-		colWidths[i] = utf8.RuneCountInString(h)
+		colWidths[i] = termtext.Width(singleLine(h))
 	}
 	for _, row := range rows {
 		for i, cell := range row {
 			if i < len(colWidths) {
-				// Sanitize: replace newlines for width calculation
-				sanitized := strings.ReplaceAll(cell, "\n", " ")
-				sanitized = strings.ReplaceAll(sanitized, "\r", "")
-				w := utf8.RuneCountInString(sanitized)
-				if w > colWidths[i] {
-					colWidths[i] = w
-				}
+				colWidths[i] = max(colWidths[i], termtext.Width(singleLine(cell)))
 			}
 		}
 	}
@@ -75,16 +77,11 @@ func Table(headers []string, rows [][]string) {
 		for i, w := range colWidths {
 			cell := ""
 			if i < len(cells) {
-				// Sanitize cell: replace newlines with spaces for single-line display
-				cell = strings.ReplaceAll(cells[i], "\n", " ")
-				cell = strings.ReplaceAll(cell, "\r", "")
+				cell = singleLine(cells[i])
 			}
 			// Calculate padding based on visible width (before styling)
-			visibleWidth := utf8.RuneCountInString(cell)
-			padding := w - visibleWidth - 1
-			if padding < 0 {
-				padding = 0
-			}
+			visibleWidth := termtext.Width(cell)
+			padding := max(w-visibleWidth-1, 0)
 
 			// Build the cell: space + styled content + padding spaces
 			sb.WriteString(" ")
@@ -100,11 +97,11 @@ func Table(headers []string, rows [][]string) {
 	}
 
 	// Print table
-	fmt.Println(themeMuted(topLine))
-	fmt.Println(buildRow(headers, true))
-	fmt.Println(themeMuted(midLine))
+	fmt.Fprintln(out, themeMuted(topLine))
+	fmt.Fprintln(out, buildRow(headers, true))
+	fmt.Fprintln(out, themeMuted(midLine))
 	for _, row := range rows {
-		fmt.Println(buildRow(row, false))
+		fmt.Fprintln(out, buildRow(row, false))
 	}
-	fmt.Println(themeMuted(bottomLine))
+	fmt.Fprintln(out, themeMuted(bottomLine))
 }

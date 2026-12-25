@@ -212,11 +212,15 @@ func TestImportedDefaultsStayPrivate(t *testing.T) {
 }
 
 func TestFreshCustomFlag(t *testing.T) {
+	port := cli.Option[portNumber]{Name: "port", Value: 80}
 	app := cli.Command{
-		Flags: []cli.Flag{cli.Option[portNumber]{Name: "port", Value: 80}},
+		Flags: []cli.Flag{port},
 		Action: func(_ context.Context, c *cli.Command) error {
 			if got := c.Generic("port").String(); got != c.Args().First() {
 				t.Fatalf("custom value %s", got)
+			}
+			if got, ok := port.Lookup(c); !ok || got.String() != c.Args().First() {
+				t.Fatalf("port lookup = %d, %v", got, ok)
 			}
 			return nil
 		},
@@ -225,6 +229,76 @@ func TestFreshCustomFlag(t *testing.T) {
 		if err := app.Run(t.Context(), args); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestOptionLookup(t *testing.T) {
+	var dst int
+	port := cli.IntFlag{Name: "port", Aliases: []string{"p"}, Value: 80, Destination: &dst}
+	debug := cli.BoolFlag{Name: "debug"}
+	local := cli.StringFlag{Name: "config", Local: true}
+	app := cli.Command{
+		Flags: []cli.Flag{port, debug, local},
+		Commands: []*cli.Command{{
+			Name: "serve",
+			Action: func(_ context.Context, c *cli.Command) error {
+				if v, ok := port.Lookup(c); !ok || v != 0 || !c.IsSet(port.Name) {
+					t.Fatalf("explicit zero = %d, %v", v, ok)
+				}
+				if v, ok := debug.Lookup(c); !ok || v || c.IsSet(debug.Name) {
+					t.Fatalf("default false = %v, %v", v, ok)
+				}
+				if v, ok := local.Lookup(c); ok || v != "" {
+					t.Fatalf("out of scope = %q, %v", v, ok)
+				}
+				wrong := cli.StringFlag{Name: port.Name}
+				if v, ok := wrong.Lookup(c); ok || v != "" {
+					t.Fatalf("wrong type = %q, %v", v, ok)
+				}
+				if err := c.Set("p", "8080"); err != nil {
+					return err
+				}
+				if v, ok := port.Lookup(c.Root()); !ok || v != 8080 || v != dst {
+					t.Fatalf("after Set = %d, %v, destination = %d", v, ok, dst)
+				}
+				return nil
+			},
+		}},
+	}
+	if err := app.Run(t.Context(), []string{"app", "serve", "-p0"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type portWithGetter struct{ portNumber }
+
+func (p *portWithGetter) Get() any { return p.String() }
+
+func TestOptionLookupWithGetter(t *testing.T) {
+	port := cli.Option[portWithGetter]{Name: "port"}
+	raw := cli.GenericFlag{Name: "raw", Value: &portWithGetter{}}
+	at := cli.TimestampFlag{Name: "at"}
+	env := cli.StringMapFlag{Name: "env"}
+	app := cli.Command{
+		Flags: []cli.Flag{port, raw, at, env},
+		Action: func(_ context.Context, c *cli.Command) error {
+			if v, ok := port.Lookup(c); !ok || v.portNumber != 443 || c.Value(port.Name) != "443" {
+				t.Fatalf("custom flag = %v, %v, getter = %v", v, ok, c.Value(port.Name))
+			}
+			if v, ok := raw.Lookup(c); !ok || v != raw.Value {
+				t.Fatalf("generic flag = %v, %v", v, ok)
+			}
+			if v, ok := at.Lookup(c); !ok || !v.Equal(time.Unix(0, 0)) {
+				t.Fatalf("timestamp = %v, %v", v, ok)
+			}
+			if v, ok := env.Lookup(c); !ok || !maps.Equal(v, map[string]string{"X": "x", "Y": "y"}) {
+				t.Fatalf("map = %v, %v", v, ok)
+			}
+			return nil
+		},
+	}
+	if err := app.Run(t.Context(), []string{"app", "--port=443", "--at=1970-01-01T00:00:00Z", "--env=X=x,Y=y"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

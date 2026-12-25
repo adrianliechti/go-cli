@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"io"
 	"os"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/term"
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 // Key codes
@@ -22,6 +25,9 @@ const (
 	keyLeft
 	keyRight
 	keyHome
+	keyPageUp
+	keyPageDown
+	keyPaste
 	keyEnd
 	keyDelete
 	keyCtrlA
@@ -35,36 +41,91 @@ const (
 	keyAltEnter
 )
 
-// pending holds bytes read from the terminal but not yet returned as keys. A
-// single read can carry several keys when input is pasted, typed quickly or
-// arrives over a slow connection, and a key's bytes can be split across reads.
-var pending []byte
+type keyEvent struct {
+	key   int
+	char  rune
+	paste string
+}
 
-// readKey returns the next key press and its rune, reading from r only when
-// no complete key is pending.
-func readKey(r io.Reader) (key int, char rune, err error) {
-	for {
-		if len(pending) > 0 {
-			key, char, n := parseKey(pending)
-			if n > 0 {
-				pending = pending[n:]
-				return key, char, nil
+// A read can contain multiple keys, or just part of a character, escape
+// sequence or paste. Keep the unread bytes for the next event.
+type keyReader struct {
+	input *bufio.Reader
+	file  *os.File
+}
+
+func newKeyReader(r io.Reader) *keyReader {
+	file, _ := r.(*os.File)
+	return &keyReader{input: bufio.NewReader(r), file: file}
+}
+
+func (r *keyReader) read() (keyEvent, error) {
+	for need := 1; ; {
+		if _, err := r.input.Peek(need); err != nil {
+			return keyEvent{}, err
+		}
+		buf, _ := r.input.Peek(r.input.Buffered())
+		// Only an isolated ESC needs a timeout. A complete sequence or
+		// bracketed paste may span any number of subsequent reads.
+		if len(buf) == 1 && buf[0] == 27 && (r.file == nil || moreInput(r.file)) {
+			if _, err := r.input.Peek(2); err != nil {
+				r.input.Discard(1)
+				return keyEvent{key: keyEscape}, nil
 			}
-		}
-		buf := make([]byte, 256)
-		n, err := r.Read(buf)
-		if err != nil {
-			return keyUnknown, 0, err
-		}
-		if n == 0 {
 			continue
 		}
-		// A lone ESC is the Escape key; with more bytes it starts a sequence.
-		if len(pending) == 0 && n == 1 && buf[0] == 27 {
-			return keyEscape, 0, nil
+		key, char, n := parseKey(buf)
+		if n == 0 {
+			need = len(buf) + 1
+			continue
 		}
-		pending = append(pending, buf[:n]...)
+		r.input.Discard(n)
+		if key == keyPaste {
+			text, err := r.readPaste()
+			return keyEvent{key: keyPaste, paste: text}, err
+		}
+		return keyEvent{key: key, char: char}, nil
 	}
+}
+
+// Consume the whole bracketed paste as data. In particular, neither line
+// breaks nor control keys inside it can submit, cancel or answer a prompt.
+func (r *keyReader) readPaste() (string, error) {
+	var text strings.Builder
+	for {
+		chunk, err := r.input.ReadString('~')
+		if err == io.EOF {
+			return "", io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return "", err
+		}
+		chunk, done := strings.CutSuffix(chunk, "\x1b[201~")
+		text.WriteString(chunk)
+		if done {
+			break
+		}
+	}
+	s := strings.ReplaceAll(termtext.Strip(text.String()), "\r\n", "\n")
+	return strings.Map(func(ch rune) rune {
+		switch {
+		case ch == '\r':
+			return '\n'
+		case ch != '\n' && ch != '\t' && unicode.IsControl(ch):
+			return -1
+		default:
+			return ch
+		}
+	}, s), nil
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
+
+func singleLine(s string) string {
+	if !strings.ContainsAny(s, "\r\n\t") {
+		return s
+	}
+	return lineBreaks.Replace(s)
 }
 
 // parseKey decodes the first key in buf and reports how many bytes it used;
@@ -109,7 +170,7 @@ func parseKey(buf []byte) (key int, char rune, n int) {
 		return keyUnknown, 0, 0
 	}
 	r, size := utf8.DecodeRune(buf)
-	if r == utf8.RuneError {
+	if r == utf8.RuneError && size == 1 || unicode.IsControl(r) {
 		return keyUnknown, 0, size
 	}
 	return keyUnknown, r, size
@@ -148,11 +209,18 @@ func parseEscapeSequence(buf []byte) (key int, char rune, n int) {
 		case 'F':
 			return keyEnd, 0, end + 1
 		case '~':
+			if string(buf[2:end]) == "200" {
+				return keyPaste, 0, end + 1
+			}
 			switch params[0] {
 			case 1, 7:
 				return keyHome, 0, end + 1
 			case 3:
 				return keyDelete, 0, end + 1
+			case 5:
+				return keyPageUp, 0, end + 1
+			case 6:
+				return keyPageDown, 0, end + 1
 			case 4, 8:
 				return keyEnd, 0, end + 1
 			}
@@ -210,23 +278,4 @@ func splitCSI(s string) []int {
 	}
 	result = append(result, current)
 	return result
-}
-
-// withRawMode executes a function with the terminal in raw mode
-func withRawMode(fn func() error) error {
-	fd := int(os.Stdin.Fd())
-
-	// Save current terminal state
-	oldState, err := term.MakeRaw(fd)
-	if err != nil {
-		return err
-	}
-	defer term.Restore(fd, oldState)
-
-	return fn()
-}
-
-// isTerminal returns true if stdout is a terminal
-func isTerminalCheck() bool {
-	return term.IsTerminal(int(os.Stdout.Fd()))
 }

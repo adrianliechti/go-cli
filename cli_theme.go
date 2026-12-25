@@ -198,13 +198,7 @@ func GetTheme() Theme {
 const (
 	escReset     = "\033[0m"
 	escBold      = "\033[1m"
-	escDim       = "\033[2m"
-	escItalic    = "\033[3m"
 	escUnderline = "\033[4m"
-	escBlink     = "\033[5m"
-	escReverse   = "\033[7m"
-	escHidden    = "\033[8m"
-	escStrike    = "\033[9m"
 )
 
 // Cursor control
@@ -213,13 +207,6 @@ const (
 	escShowCursor = "\033[?25h"
 	escClearLine  = "\033[2K"
 	escClearRight = "\033[K"
-	escMoveUp     = "\033[%dA"
-	escMoveDown   = "\033[%dB"
-	escMoveRight  = "\033[%dC"
-	escMoveLeft   = "\033[%dD"
-	escMoveTo     = "\033[%d;%dH"
-	escSaveCursor = "\033[s"
-	escRestCursor = "\033[u"
 )
 
 // rgbToAnsi256 converts RGB to the nearest 256-color ANSI code
@@ -277,14 +264,6 @@ func bold(text string) string {
 	return escBold + text + escReset
 }
 
-func dim(text string) string {
-	return escDim + text + escReset
-}
-
-func italic(text string) string {
-	return escItalic + text + escReset
-}
-
 func underline(text string) string {
 	return escUnderline + text + escReset
 }
@@ -333,40 +312,4 @@ func showCursor() {
 
 func clearLine() {
 	fmt.Print("\r" + escClearLine)
-}
-
-func clearRight() {
-	fmt.Print(escClearRight)
-}
-
-func moveUp(n int) {
-	if n > 0 {
-		fmt.Printf(escMoveUp, n)
-	}
-}
-
-func moveDown(n int) {
-	if n > 0 {
-		fmt.Printf(escMoveDown, n)
-	}
-}
-
-func moveRight(n int) {
-	if n > 0 {
-		fmt.Printf(escMoveRight, n)
-	}
-}
-
-func moveLeft(n int) {
-	if n > 0 {
-		fmt.Printf(escMoveLeft, n)
-	}
-}
-
-func saveCursor() {
-	fmt.Print(escSaveCursor)
-}
-
-func restoreCursor() {
-	fmt.Print(escRestCursor)
 }

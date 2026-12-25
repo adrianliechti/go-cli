@@ -5,19 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"golang.org/x/term"
 )
 
 var ErrUserAborted = errors.New("user aborted")
 
 func IsTerminal() bool {
-	return isTerminalCheck()
+	return term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func Info(v ...interface{}) {
+func Info(v ...any) {
 	os.Stdout.WriteString(fmt.Sprintln(v...))
 }
 
-func Infof(format string, a ...interface{}) {
+func Infof(format string, a ...any) {
 	v := fmt.Sprintf(format, a...)
 	Info(v)
 }
@@ -27,7 +29,7 @@ func Warn(v ...any) {
 	os.Stderr.WriteString(s + "\n")
 }
 
-func Warnf(format string, a ...interface{}) {
+func Warnf(format string, a ...any) {
 	v := fmt.Sprintf(format, a...)
 	Warn(v)
 }
@@ -37,7 +39,7 @@ func Error(v ...any) {
 	os.Stderr.WriteString(s + "\n")
 }
 
-func Errorf(format string, a ...interface{}) {
+func Errorf(format string, a ...any) {
 	v := fmt.Sprintf(format, a...)
 	Error(v)
 }
@@ -47,9 +49,16 @@ func Fatal(v ...any) {
 	os.Exit(1)
 }
 
-func Fatalf(format string, a ...interface{}) {
+func Fatalf(format string, a ...any) {
 	v := fmt.Sprintf(format, a...)
 	Fatal(v)
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		Fatal(err)
+	}
+	return value
 }
 
 func Debug(v ...any) {
@@ -57,7 +66,7 @@ func Debug(v ...any) {
 	os.Stderr.WriteString(s + "\n")
 }
 
-func Debugf(format string, a ...interface{}) {
+func Debugf(format string, a ...any) {
 	v := fmt.Sprintf(format, a...)
 	Debug(v)
 }

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"sync"
 	"time"
 )
 
@@ -10,17 +9,8 @@ import (
 var spinnerFrames = []rune{'⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'}
 
 func Run(title string, fn func() error) error {
-	var fnErr error
-	var wg sync.WaitGroup
-	done := make(chan struct{})
-
-	// Start the action in a goroutine
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		fnErr = fn()
-		close(done)
-	}()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
 
 	// Hide cursor
 	hideCursor()
@@ -33,15 +23,14 @@ func Run(title string, fn func() error) error {
 
 	for {
 		select {
-		case <-done:
-			wg.Wait()
+		case err := <-done:
 			clearLine()
-			if fnErr != nil {
+			if err != nil {
 				fmt.Println(markFail() + " " + themeText(title))
 			} else {
 				fmt.Println(markDone() + " " + themeText(title))
 			}
-			return fnErr
+			return err
 		case <-ticker.C:
 			clearLine()
 			spinner := themeHighlight(string(spinnerFrames[frame]))

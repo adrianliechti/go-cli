@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"time"
 )
 
@@ -11,14 +12,18 @@ import (
 // flag.Value. Keep the Go flag's original value for parsing and help.
 type boundFlag struct {
 	flag.Flag
-	owner       *Command
-	aliases     []string
-	local       bool
-	required    bool
-	hidden      bool
-	defaultText string
-	hideDefault bool
-	count       int
+	owner         *Command
+	aliases       []string
+	local         bool
+	actionOnly    bool
+	envVar        string
+	required      bool
+	hidden        bool
+	defaultText   string
+	hideDefault   bool
+	stopParsing   bool
+	immediateHelp bool
+	count         int
 }
 
 type describedFlag interface {
@@ -29,12 +34,40 @@ func (o Option[T]) describe(fs *flag.FlagSet) *boundFlag {
 	return &boundFlag{
 		Flag:        *fs.Lookup(o.Name),
 		aliases:     o.Aliases,
-		local:       o.Local,
+		local:       o.Local || o.ActionOnly,
+		actionOnly:  o.ActionOnly,
+		envVar:      o.EnvVar,
 		required:    o.Required,
 		hidden:      o.Hidden,
 		defaultText: o.DefaultText,
 		hideDefault: o.HideDefault,
+		stopParsing: o.StopParsing,
 	}
+}
+
+// Resolve environment values only after selecting a command. Using the
+// underlying value keeps aliases, Count and FlagSet.Visit specific to flags
+// supplied on the command line. Conversion errors can contain secrets.
+func (f *boundFlag) resolve() error {
+	if f.count > 0 {
+		return nil
+	}
+	if f.envVar != "" {
+		if value, ok := os.LookupEnv(f.envVar); ok {
+			if err := f.Value.Set(value); err != nil {
+				return fmt.Errorf("invalid value for %s from %s", flagName(f.Name), f.envVar)
+			}
+			// A later Command.Set must replace a slice or map default.
+			if v, ok := f.Value.(interface{ resetOccurrences() }); ok {
+				v.resetOccurrences()
+			}
+			return nil
+		}
+	}
+	if f.required {
+		return fmt.Errorf("required flag %s is missing", flagName(f.Name))
+	}
+	return nil
 }
 
 func (f *boundFlag) Set(s string) error {
@@ -137,7 +170,7 @@ func (c *Command) builtin(name, alias, usage string, dst *bool) {
 		return
 	}
 	c.set.BoolVar(dst, name, false, usage)
-	f := &boundFlag{Flag: *c.set.Lookup(name), local: true}
+	f := &boundFlag{Flag: *c.set.Lookup(name), local: true, immediateHelp: c.StrictFlagNames && name == "help"}
 	if c.set.Lookup(alias) == nil {
 		c.set.Var(f.Value, alias, usage)
 		f.aliases = []string{alias}
@@ -180,6 +213,30 @@ func (c *Command) Value(name string) any {
 		return f.Get()
 	}
 	return nil
+}
+
+// Lookup reads the option by name from the current command, including defaults
+// and inherited flags. It returns the zero value and false if the flag is
+// missing or its type does not match. Use [Command.IsSet] for explicit input.
+func (o Option[T]) Lookup(c *Command) (T, bool) {
+	if f := c.lookup(o.Name); f != nil {
+		// A custom flag.Value may implement flag.Getter for a different type.
+		if v, ok := optionValue[T](f.Value); ok {
+			return v, true
+		}
+		return optionValue[T](f.Get())
+	}
+	var zero T
+	return zero, false
+}
+
+// Custom flag values and flag.TextVar can expose *T instead of T.
+func optionValue[T any](value any) (T, bool) {
+	if p, ok := value.(*T); ok && p != nil {
+		return *p, true
+	}
+	v, ok := value.(T)
+	return v, ok
 }
 
 func get[T any](c *Command, name string) T {

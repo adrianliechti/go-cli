@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 func TestLoopHelpLayout(t *testing.T) {
@@ -126,6 +128,53 @@ Flags:
 		rows.write(&b, "Flags", tc.cols)
 		if got := b.String(); got != tc.want {
 			t.Errorf("width %d\ngot:%swant:%s", tc.cols, got, tc.want)
+		}
+	}
+}
+
+func TestInlineUsageAndCellWidths(t *testing.T) {
+	var out strings.Builder
+	app := Command{
+		Name: "tool run", UsageText: "Usage: tool run [OPTIONS] IMAGE", Writer: &out,
+		Flags: []Flag{StringFlag{Name: "name", Usage: "label"}},
+	}
+	if err := app.RunArgs(t.Context(), []string{"--help"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "Usage: tool run [OPTIONS] IMAGE\n\nFlags:\n") || !strings.Contains(out.String(), "--name") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	rows := helpRows{{"a", "東京", "first"}, {"b", "e\u0301", "second"}, {"c", "\x1b[31m👩🏾‍💻\x1b[0m", "third"}}
+	rows.write(&out, "Choices", 50)
+	lines := strings.Split(termtext.Strip(out.String()), "\n")
+	for i, word := range []string{"first", "second", "third"} {
+		before, _, ok := strings.Cut(lines[i+2], word)
+		if !ok || termtext.Width(before) != 8 {
+			t.Fatalf("unaligned %q in %q", word, lines[i+2])
+		}
+	}
+	out.Reset()
+	writeWrapped(&out, "東京👩🏾‍💻東京", 2, 6)
+	if got := out.String(); got != "東京\n  👩🏾‍💻東\n  京" {
+		t.Errorf("unexpected wrap %q", got)
+	}
+}
+
+func TestTableCellWidths(t *testing.T) {
+	var out strings.Builder
+	writeTable(&out, []string{"名", "E\nmail"}, [][]string{
+		{"👨‍👩‍👧‍👦", "family"},
+		{"e\u0301", "x\ty"},
+		{"\x1b[31m東京\x1b[0m"},
+	})
+	lines := strings.Split(strings.TrimSuffix(termtext.Strip(out.String()), "\n"), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 lines, got %q", lines)
+	}
+	for _, line := range lines {
+		if termtext.Width(line) != 17 {
+			t.Errorf("table row %q has width %d", line, termtext.Width(line))
 		}
 	}
 }

@@ -214,8 +214,8 @@ func TestConcurrentRuns(t *testing.T) {
 			Name: "connect",
 			Action: func(_ context.Context, c *cli.Command) error {
 				want := c.Args().First()
-				got := c.StringSlice("namespace")
-				if len(got) != 1 || got[0] != want || c.IsSet("namespace") != (want != "default") {
+				got, ok := flag.Lookup(c)
+				if !ok || len(got) != 1 || got[0] != want || c.IsSet(flag.Name) != (want != "default") {
 					return fmt.Errorf("wanted %s, got %v", want, got)
 				}
 				got[0] = "changed"

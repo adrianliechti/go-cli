@@ -2,134 +2,89 @@ package cli
 
 import (
 	"fmt"
-	"os"
+	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
+// Text edits multiline text. Enter inserts a line, Ctrl+D submits, and
+// Ctrl+C cancels. A bracketed paste is inserted as one edit.
 func Text(label, placeholder string) (string, error) {
-	var result string
-
-	err := withRawMode(func() error {
-		lines := []string{""}
-		if placeholder != "" {
-			lines = strings.Split(placeholder, "\n")
-		}
-		currentLine := len(lines) - 1
-		lastLineCount := 0
-
-		// Hide cursor during editing
-		fmt.Print(escHideCursor)
-		defer fmt.Print(escShowCursor)
-
-		clearPrevious := func() {
-			for i := 0; i < lastLineCount; i++ {
-				fmt.Print("\033[A")   // Move up
-				fmt.Print("\r\033[K") // Clear line
-			}
-		}
-
-		redraw := func() {
-			lineCount := 0
-
-			// Print label and hint
-			if label != "" {
-				fmt.Print("\r\033[K" + themeAccent(bold(label)) + " " + themeSubtle("(Ctrl+D to submit)") + "\r\n")
-				lineCount++
-			}
-
-			// Print lines
-			for i, line := range lines {
-				lineNum := themeMuted(fmt.Sprintf("%2d │ ", i+1))
-				fmt.Print("\r\033[K")
-				if i == currentLine {
-					fmt.Print(lineNum + themeText(line) + themeSubtle("█"))
-				} else {
-					fmt.Print(lineNum + themeText(line))
-				}
-				fmt.Print("\r\n")
-				lineCount++
-			}
-
-			lastLineCount = lineCount
-		}
-
-		redraw()
-
-		for {
-			key, char, err := readKey(os.Stdin)
-			if err != nil {
-				return err
-			}
-
-			switch key {
-			case keyCtrlC:
-				clearPrevious()
-				return ErrUserAborted
-
-			case keyCtrlD:
-				// Ctrl+D submits the text
-				result = strings.Join(lines, "\n")
-				clearPrevious()
-				if label != "" {
-					fmt.Print("\r\033[K" + themeAccent(bold(label)) + "\r\n")
-				}
-				preview := strings.Join(lines, " ")
-				if len(preview) > 60 {
-					preview = preview[:57] + "..."
-				}
-				fmt.Print("\r\033[K" + themeSuccess("> ") + themeText(preview) + "\r\n")
-				return nil
-
-			case keyEnter:
-				// Enter adds a new line
-				lines = append(lines, "")
-				currentLine = len(lines) - 1
-
-			case keyBackspace:
-				if len(lines[currentLine]) > 0 {
-					_, size := utf8.DecodeLastRuneInString(lines[currentLine])
-					lines[currentLine] = lines[currentLine][:len(lines[currentLine])-size]
-				} else if currentLine > 0 {
-					// Join with previous line
-					lines = append(lines[:currentLine], lines[currentLine+1:]...)
-					currentLine--
-				}
-
-			case keyUp:
-				if currentLine > 0 {
-					currentLine--
-				}
-
-			case keyDown:
-				if currentLine < len(lines)-1 {
-					currentLine++
-				}
-
-			default:
-				if char != 0 && char >= 32 {
-					lines[currentLine] += string(char)
-				}
-			}
-
-			clearPrevious()
-			redraw()
-		}
+	return withRawMode(func(p *prompt) (string, error) {
+		return p.text(label, placeholder)
 	})
+}
 
-	if err != nil {
-		return "", err
+func (view *prompt) text(label, placeholder string) (string, error) {
+	lines := strings.Split(placeholder, "\n")
+	current := len(lines) - 1
+	offset := 0
+
+	view.write(escHideCursor)
+	defer view.write(escShowCursor)
+
+	for {
+		view.start()
+		if label != "" && view.height > 1 {
+			view.line(themeAccent(bold(label)) + " " + themeSubtle("(Ctrl+D to submit)"))
+		}
+		var end int
+		offset, end = window(len(lines), current, offset, view.height-view.lines)
+		for i := offset; i < end; i++ {
+			number := themeMuted(fmt.Sprintf("%2d │ ", i+1))
+			line := strings.ReplaceAll(lines[i], "\t", "    ")
+			if i == current {
+				line = tailText(line, view.width-termtext.Width(number)-1)
+				view.line(number + themeText(line) + themeSubtle("█"))
+			} else {
+				view.line(number + themeText(line))
+			}
+		}
+
+		event, err := view.read()
+		if err != nil {
+			return "", err
+		}
+		switch event.key {
+		case keyCtrlD:
+			result := strings.Join(lines, "\n")
+			view.clear()
+			if label != "" {
+				view.line(themeAccent(bold(label)))
+			}
+			preview := termtext.Truncate(singleLine(result), 60, "...")
+			view.line(themeSuccess("> ") + themeText(preview))
+			return result, nil
+		case keyEnter, keyCtrlJ, keyShiftEnter, keyAltEnter:
+			lines, current = insertText(lines, current, "\n")
+		case keyPaste:
+			lines, current = insertText(lines, current, event.paste)
+		case keyBackspace:
+			if lines[current] != "" {
+				lines[current] = termtext.TrimLast(lines[current])
+			} else if current > 0 {
+				lines = slices.Delete(lines, current, current+1)
+				current--
+			}
+		case keyUp:
+			current = max(0, current-1)
+		case keyDown:
+			current = min(len(lines)-1, current+1)
+		default:
+			if event.char >= 32 {
+				lines[current] += string(event.char)
+			}
+		}
 	}
+}
 
-	return result, nil
+func insertText(lines []string, current int, text string) ([]string, int) {
+	parts := strings.Split(text, "\n")
+	lines[current] += parts[0]
+	return slices.Insert(lines, current+1, parts[1:]...), current + len(parts) - 1
 }
 
 func MustText(label, placeholder string) string {
-	value, err := Text(label, placeholder)
-
-	if err != nil {
-		Fatal(err)
-	}
-
-	return value
+	return must(Text(label, placeholder))
 }

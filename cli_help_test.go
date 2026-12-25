@@ -117,10 +117,13 @@ type badWriter struct{}
 func (badWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestHelpWriterError(t *testing.T) {
-	app := cli.Command{Name: "app", Version: "test", Writer: badWriter{}}
-	for _, arg := range []string{"-h", "-v"} {
-		if err := app.Run(t.Context(), []string{"app", arg}); !errors.Is(err, io.ErrClosedPipe) {
+	app := cli.Command{Name: "app", Version: "test", Writer: badWriter{}, EnableShellCompletion: true}
+	for _, args := range [][]string{{"-h"}, {"-v"}, {"completion", "bash"}} {
+		if err := app.RunArgs(t.Context(), args); !errors.Is(err, io.ErrClosedPipe) {
 			t.Errorf("lost writer error: %v", err)
+		}
+		if c, err := app.Parse(args); c != nil || !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("Parse(%q) = %v, %v", args, c, err)
 		}
 	}
 }

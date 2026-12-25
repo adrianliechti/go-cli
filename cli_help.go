@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"github.com/adrianliechti/go-cli/termtext"
 )
 
 // ShowAppHelp prints help for the root of the current invocation.
@@ -90,16 +92,21 @@ func (c *Command) writeUsage(b *strings.Builder, cols int, hasCommands, hasFlags
 		}
 	}
 
-	b.WriteString("Usage:\n")
 	line := func(s string) {
 		b.WriteString("  ")
 		writeWrapped(b, s, 2, cols)
 		b.WriteByte('\n')
 	}
-	if c.UsageText != "" {
+	switch {
+	case strings.HasPrefix(c.UsageText, "Usage:"):
+		writeWrapped(b, c.UsageText, 0, cols)
+		b.WriteByte('\n')
+	case c.UsageText != "":
+		b.WriteString("Usage:\n")
 		line(c.UsageText)
-	} else {
-		if c.Action != nil || !hasCommands {
+	default:
+		b.WriteString("Usage:\n")
+		if !c.group || !hasCommands {
 			usage := name
 			if hasFlags {
 				usage += " [flags]"
@@ -157,7 +164,7 @@ func (rows helpRows) write(b *strings.Builder, title string, cols int) {
 	b.WriteString("\n" + strings.TrimSuffix(title, ":") + ":\n")
 	width := 0
 	for _, row := range rows {
-		width = max(width, utf8.RuneCountInString(row.label))
+		width = max(width, termtext.Width(row.label))
 	}
 	// Stack the descriptions when fewer than 24 columns would be available.
 	stack := cols-(width+4) < 24
@@ -172,7 +179,7 @@ func (rows helpRows) write(b *strings.Builder, title string, cols int) {
 				b.WriteString("\n      ")
 				writeWrapped(b, row.usage, 6, cols)
 			} else {
-				b.WriteString(strings.Repeat(" ", width-utf8.RuneCountInString(label)+2))
+				b.WriteString(strings.Repeat(" ", width-termtext.Width(label)+2))
 				writeWrapped(b, row.usage, width+4, cols)
 			}
 		}
@@ -182,7 +189,7 @@ func (rows helpRows) write(b *strings.Builder, title string, cols int) {
 
 // Continuation lines start under the description, including explicit breaks.
 func writeWrapped(b *strings.Builder, text string, indent, cols int) {
-	if !strings.Contains(text, "\n") && utf8.RuneCountInString(text) <= cols-indent {
+	if !strings.Contains(text, "\n") && termtext.Width(text) <= cols-indent {
 		b.WriteString(text)
 		return
 	}
@@ -194,13 +201,13 @@ func writeWrapped(b *strings.Builder, text string, indent, cols int) {
 				b.WriteString(padding)
 			}
 		}
-		if utf8.RuneCountInString(line) <= cols-indent {
+		if termtext.Width(line) <= cols-indent {
 			b.WriteString(line)
 			continue
 		}
 		pos := indent
 		for word := range strings.FieldsSeq(line) {
-			size := utf8.RuneCountInString(word)
+			size := termtext.Width(word)
 			if pos > indent {
 				if pos+1+size > cols {
 					b.WriteString("\n" + padding)
@@ -208,6 +215,16 @@ func writeWrapped(b *strings.Builder, text string, indent, cols int) {
 				} else {
 					b.WriteByte(' ')
 					pos++
+				}
+			}
+			// Some scripts do not separate words with spaces. Break long
+			// plain text only between clusters. Preserve styled words intact.
+			if size > cols-indent && cols-indent >= 2 && !strings.ContainsRune(word, '\x1b') {
+				for size > cols-indent {
+					head, rest, used := termtext.Cut(word, cols-indent)
+					b.WriteString(head)
+					b.WriteString("\n" + padding)
+					word, size = rest, size-used
 				}
 			}
 			b.WriteString(word)
@@ -280,6 +297,9 @@ func (f *boundFlag) help(c *Command) helpRow {
 		usage = strings.TrimSpace(usage + " (required)")
 	} else if text := f.defaultUsage(); text != "" && !f.hideDefault {
 		usage = strings.TrimSpace(usage + " (default: " + text + ")")
+	}
+	if f.envVar != "" {
+		usage = strings.TrimSpace(usage + " (env: " + f.envVar + ")")
 	}
 	return helpRow{f.Name, label, usage}
 }

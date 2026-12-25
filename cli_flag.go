@@ -3,6 +3,7 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strconv"
@@ -48,7 +49,7 @@ func (f importedFlag) Apply(fs *flag.FlagSet) error {
 }
 
 // Option is the common declaration behind StringFlag, BoolFlag, etc.
-// Flags are inherited by subcommands unless Local is set. A flag's aliases
+// Flags are inherited unless Local or ActionOnly is set. A flag's aliases
 // share its value, so any spelling satisfies Required. For custom types T,
 // implement flag.Value on *T, or use GenericFlag for an existing value.
 type Option[T any] struct {
@@ -59,10 +60,17 @@ type Option[T any] struct {
 	Destination *T
 	Required    bool
 	Local       bool
+	// ActionOnly is local and rejects use before a subcommand. Ordinary
+	// local flags can still be used by the parent command's hooks.
+	ActionOnly bool
+	// EnvVar supplies a fallback for this command option. An explicit flag
+	// wins, even if empty. Help prints only the name of the variable.
+	EnvVar      string
 	Hidden      bool
 	DefaultText string
 	HideDefault bool
 	NoSplit     bool // keep each occurrence of a slice or map flag intact
+	StopParsing bool // forward all words after this flag and its value unchanged
 }
 
 type (
@@ -88,6 +96,7 @@ func (o Option[T]) Names() []string {
 }
 
 // Apply registers the option and its aliases on a standard Go flag set.
+// Command-specific behavior like Required and EnvVar is handled by Parse and Run.
 func (o Option[T]) Apply(fs *flag.FlagSet) error {
 	names := o.Names()
 	for i, name := range names {
@@ -109,6 +118,13 @@ func (o Option[T]) Apply(fs *flag.FlagSet) error {
 	}
 	for _, alias := range o.Aliases {
 		fs.Var(fs.Lookup(o.Name).Value, alias, o.Usage)
+	}
+	// A caller-owned flag.Value can still contain a secret read during a
+	// previous invocation. Do not snapshot it into any spelling's help.
+	if _, shared := any(o.Value).(flag.Value); shared && o.EnvVar != "" {
+		for _, name := range names {
+			fs.Lookup(name).DefValue = ""
+		}
 	}
 	return nil
 }
@@ -165,6 +181,18 @@ func registerValue(fs *flag.FlagSet, name, usage string, dst any, noSplit bool) 
 	return nil
 }
 
+// Each pass starts a fresh iterator so map flags can validate all entries
+// before updating the destination.
+func flagParts(s string, noSplit bool) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if noSplit {
+			yield(s)
+			return
+		}
+		strings.SplitSeq(s, ",")(yield)
+	}
+}
+
 type sliceValue[T any] struct {
 	dst     *[]T
 	parse   func(string) (T, error)
@@ -177,7 +205,8 @@ func newSlice[T any](dst *[]T, noSplit bool, parse func(string) (T, error)) *sli
 	return &sliceValue[T]{dst: dst, noSplit: noSplit, parse: parse}
 }
 
-func (v *sliceValue[T]) Get() any { return *v.dst }
+func (v *sliceValue[T]) resetOccurrences() { v.set = false }
+func (v *sliceValue[T]) Get() any          { return *v.dst }
 func (v *sliceValue[T]) String() string {
 	if v.dst == nil || len(*v.dst) == 0 {
 		return ""
@@ -190,11 +219,7 @@ func (v *sliceValue[T]) Set(s string) error {
 	if v.set {
 		values = *v.dst
 	}
-	parts := []string{s}
-	if !v.noSplit && strings.Contains(s, ",") {
-		parts = strings.Split(s, ",")
-	}
-	for _, part := range parts {
+	for part := range flagParts(s, v.noSplit) {
 		item, err := v.parse(part)
 		if err != nil {
 			return err
@@ -211,7 +236,8 @@ type mapValue struct {
 	set     bool
 }
 
-func (v *mapValue) Get() any { return *v.dst }
+func (v *mapValue) resetOccurrences() { v.set = false }
+func (v *mapValue) Get() any          { return *v.dst }
 func (v *mapValue) String() string {
 	if v.dst == nil || len(*v.dst) == 0 {
 		return ""
@@ -220,11 +246,8 @@ func (v *mapValue) String() string {
 }
 
 func (v *mapValue) Set(s string) error {
-	parts := []string{s}
-	if !v.noSplit && strings.Contains(s, ",") {
-		parts = strings.Split(s, ",")
-	}
-	for _, part := range parts {
+	parts := flagParts(s, v.noSplit)
+	for part := range parts {
 		if key, _, ok := strings.Cut(part, "="); !ok || key == "" {
 			return fmt.Errorf("expected key=value, got %q", part)
 		}
@@ -233,7 +256,7 @@ func (v *mapValue) Set(s string) error {
 		*v.dst = make(map[string]string)
 		v.set = true
 	}
-	for _, part := range parts {
+	for part := range parts {
 		key, value, _ := strings.Cut(part, "=")
 		(*v.dst)[key] = value
 	}
