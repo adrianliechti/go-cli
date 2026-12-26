@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/adrianliechti/go-cli/fuzzy"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -52,7 +53,7 @@ func fileEntries(dir string, types []string) []fileEntry {
 		}
 	}
 	byName := func(a, b fileEntry) int {
-		return strings.Compare(searchText(a.name), searchText(b.name))
+		return strings.Compare(fuzzy.Normalize(a.name), fuzzy.Normalize(b.name))
 	}
 	slices.SortFunc(dirs, byName)
 	slices.SortFunc(files, byName)
@@ -107,10 +108,10 @@ func (view *prompt) file(label string, types []string) (string, error) {
 	}
 	search := func(query string) {
 		filter, cursor, offset = query, 0, 0
-		needle := searchText(query)
+		needle := fuzzy.Normalize(query)
 		entries = nil
 		for _, e := range all {
-			if strings.Contains(searchText(e.name), needle) {
+			if strings.Contains(fuzzy.Normalize(e.name), needle) {
 				entries = append(entries, e)
 			}
 		}

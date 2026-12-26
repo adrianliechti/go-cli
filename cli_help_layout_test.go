@@ -178,3 +178,13 @@ func TestTableCellWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedHelpKeepsPaddingOutsideStyles(t *testing.T) {
+	const red, reset = "\x1b[31m", "\x1b[0m"
+	var out strings.Builder
+	writeWrapped(&out, red+"日本語\n\nabcde"+reset, 2, 6)
+	want := red + "日本" + reset + "\n  " + red + "語" + reset + "\n\n  " + red + "abcd" + reset + "\n  " + red + "e" + reset
+	if got := out.String(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

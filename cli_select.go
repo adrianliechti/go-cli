@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
-
+	"github.com/adrianliechti/go-cli/fuzzy"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -117,7 +115,7 @@ type pickerState[T any] struct {
 	multi                      bool
 	checked                    []bool
 	count                      int
-	search                     []string
+	search                     *fuzzy.Index
 	query                      string
 	matches                    []int
 	cursor, offset, labelWidth int
@@ -130,54 +128,24 @@ func newPickerState[T any](p Picker[T], multi bool) *pickerState[T] {
 	s := &pickerState[T]{
 		Picker: p, multi: multi,
 		checked: make([]bool, len(p.Items)),
-		search:  make([]string, len(p.Items)),
-		matches: make([]int, 0, len(p.Items)),
+		search: fuzzy.NewFunc(p.Items, func(item Choice[T]) string {
+			return strings.TrimSpace(item.Label + " " + item.Description + " " + item.Keywords)
+		}),
 	}
 	for i, item := range p.Items {
 		if multi && item.Checked && !item.Disabled {
 			s.checked[i] = true
 			s.count++
 		}
-		s.search[i] = searchText(strings.TrimSpace(item.Label + " " + item.Description + " " + item.Keywords))
 		s.labelWidth = max(s.labelWidth, termtext.Width(item.Label))
 	}
 	s.filter("")
 	return s
 }
 
-func searchText(s string) string {
-	return norm.NFC.String(strings.ToLower(termtext.Strip(s)))
-}
-
-func subsequence(s, query string) bool {
-	for _, r := range query {
-		i := strings.IndexRune(s, r)
-		if i < 0 {
-			return false
-		}
-		_, n := utf8.DecodeRuneInString(s[i:])
-		s = s[i+n:]
-	}
-	return true
-}
-
 func (s *pickerState[T]) filter(query string) {
 	s.query = query
-	needle := searchText(query)
-	s.matches = s.matches[:0]
-	var contains, fuzzy []int
-	for i, text := range s.search {
-		switch {
-		case strings.HasPrefix(text, needle):
-			s.matches = append(s.matches, i)
-		case strings.Contains(text, needle):
-			contains = append(contains, i)
-		case subsequence(text, needle):
-			fuzzy = append(fuzzy, i)
-		}
-	}
-	s.matches = append(s.matches, contains...)
-	s.matches = append(s.matches, fuzzy...)
+	s.matches = s.search.Find(query)
 	s.cursor, s.offset = -1, 0
 	s.move(1)
 }

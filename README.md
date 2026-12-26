@@ -131,12 +131,102 @@ With `--exec printf --help`, the flag value is `printf` and `cmd.Args()` contain
 only `--help`. For a subcommand with its own parser, set `SkipFlagParsing: true`
 and pass `cmd.Args()` through unchanged. Use `cmd.FullName()` in its help.
 
+### Splitting and quoting shell words
+
+Use [shlex](shlex) when a configuration file or prompt gives you one string.
+Pass an existing argument vector such as `os.Args` straight to `Run`.
+
+```go
+// import "github.com/adrianliechti/go-cli/shlex"
+args, err := shlex.Split(`store --file "My Keys" --label ''`, true)
+if err != nil {
+    return err
+}
+fmt.Printf("%q\n", args) // ["store" "--file" "My Keys" "--label" ""]
+```
+
+POSIX mode (`true`) removes quotes, joins adjacent fragments and handles
+backslash escapes. With `false`, leading quotes group words and the result
+keeps quotes and backslashes. Neither mode expands variables, interprets
+operators, or runs commands. Discard the result on error because the last
+word may be incomplete.
+
+The same rules apply on every OS. For a Git helper on Windows, quote paths
+such as `'C:\Program Files\Git\helper.exe'` or use forward slashes. An
+unquoted backslash escapes the next character in POSIX mode. Pass scripts
+for PowerShell or `cmd.exe` intact to the corresponding shell.
+
+Use `shlex.Quote` for one literal word in a POSIX shell script. `shlex.Join`
+quotes every argument, including empty strings and embedded single quotes.
+Shell arguments cannot contain NUL. Pass unquoted arguments to `exec.Command`
+when launching a program directly.
+
+```go
+script := "cd " + shlex.Quote("Alex's files") + " && pwd"
+command := shlex.Join([]string{"printf", "%s", "$HOME"}) // prints literal $HOME
+```
+
+### Pseudo-terminals
+
+Use [pty](pty) to give a program an interactive terminal on Linux or macOS.
+`StartWithSize` sets the initial dimensions before the child runs. The child
+leads its own session and gets the terminal on each unset standard stream.
+
+```go
+// import "github.com/adrianliechti/go-cli/pty"
+cmd := exec.Command("stty", "size")
+master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 120})
+if err != nil {
+    return err
+}
+defer master.Close()
+out, readErr := io.ReadAll(master)
+if err := cmd.Wait(); err != nil {
+    return err
+}
+// Linux can report EIO when the last terminal handle closes.
+if readErr != nil && !errors.Is(readErr, syscall.EIO) {
+    return readErr
+}
+fmt.Print(string(out)) // 24 120
+```
+
+Write input to `master` and read output from it. Use `pty.Setsize` to resize
+it or `pty.InheritSize(os.Stdin, master)` to copy the local dimensions.
+Call `cmd.Wait` to reap the child and close the master when done. Check
+`pty.Supported` before using a PTY on other platforms.
+
+### Local terminal
+
+Use [tty](tty) to read the size of a terminal and handle raw keyboard input.
+`tty.GetSize(os.Stdout, os.Stdin)` returns the first usable size and a boolean.
+`tty.WatchSize` sends the initial size and changes until its context is canceled.
+It listens for `SIGWINCH` on Unix and polls the console window on Windows.
+
+```go
+// import "github.com/adrianliechti/go-cli/tty"
+return tty.WithRaw(os.Stdin, os.Stdout, func() error {
+    ctx, cancel := context.WithCancel(ctx)
+    defer cancel()
+    sizes := tty.WatchSize(ctx, os.Stdout, os.Stdin)
+    return stream(ctx, os.Stdin, os.Stdout, sizes)
+})
+```
+
+`WithRaw` passes redirected input through unchanged. With a terminal it
+restores the original settings when the callback exits, including on panic.
+Have the callback return when its context is canceled. For a longer-lived
+session call `restore, err := tty.MakeRaw(os.Stdin, os.Stdout)`, check the
+error, and defer `restore()`. On Windows this also enables and restores
+virtual terminal output when stdout is a console.
+
 ## Help
 
 Use `Usage` for the short summary, `Description` for additional detail, and
 `ArgsUsage` for positional arguments. For example, `ArgsUsage: "IMAGE"` gives
 `cluster run [flags] IMAGE` in the example above. Use `UsageText` to replace
-the generated usage lines. Begin it with `Usage:` to supply the heading on\nthe same line, for example `Usage: tool run [OPTIONS] IMAGE`.
+the generated usage lines. Begin it with `Usage:` to supply the heading on
+the same line, for example `Usage: tool run [OPTIONS] IMAGE`.
 
 Help lists commands and flags alphabetically within each section. Inherited
 flags appear under **Global Flags**. Descriptions wrap to the terminal width
@@ -156,8 +246,8 @@ indices, values, err := cli.MultiSelect("Regions", []string{
 })
 ```
 
-Type to filter by label or description. The picker ranks prefixes, then
-substrings, then characters in order. Esc clears the filter. Move with the
+Type to filter by label or description. The picker uses the fuzzy search
+described below. Esc clears the filter. Move with the
 arrow keys, Home, End, Page Up, and Page Down. In multi-select mode, Space
 toggles a row and Tab toggles and advances. Enter returns the checked items
 in input order, including items hidden by a filter. An empty selection is
@@ -181,11 +271,31 @@ ports, err := targets.MultiSelect() // []int
 `targets.Select()` returns a single `int`. `MaxRows` caps the visible list
 and defaults to eight rows.
 
+### Fuzzy search
+
+[fuzzy](fuzzy) returns original indices in ranked order. It prefers exact
+matches, then prefixes, substrings, word initials and other characters in
+order. Ties keep their input order. Matching ignores case and ANSI escapes
+and treats canonically equivalent Unicode spellings alike.
+
+```go
+// import "github.com/adrianliechti/go-cli/fuzzy"
+items := []string{"Magic", "Go CLI", "GC settings"}
+matches := fuzzy.Find("gc", items) // [2 1 0]
+```
+
+For repeated queries, build an index once with `fuzzy.New(items)` and call
+`index.Find(query)` on each keystroke. `fuzzy.NewFunc` lets you supply the
+search text for each record, including keywords the UI doesn't display.
+
 ### Terminal text
 
 The [termtext package](termtext) measures display cells for help, tables,
 and prompts. `termtext.Width` ignores ANSI escapes and `termtext.Truncate`
 keeps grapheme clusters intact, closing active styles and links when clipping.
+`termtext.Wrap("hello 東京", 5)` returns `[]string{"hello", "東京"}`.
+Wrapping preserves line breaks and reopens styles and supported HTTP,
+HTTPS and file hyperlinks on continuation lines. Expand tabs before measuring.
 For plain text, `Next`, `Graphemes`, `Cut`, and `TrimLast` work at Unicode
 grapheme boundaries. For example, Backspace deletes all of `👩🏽‍💻` in one step.
 

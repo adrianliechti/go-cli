@@ -1,15 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
 
-	"golang.org/x/term"
-
 	"github.com/adrianliechti/go-cli/termtext"
+	"github.com/adrianliechti/go-cli/tty"
 )
 
 // Serialize changes to the terminal and preserve typeahead across prompts
@@ -19,17 +19,19 @@ var terminalInput struct {
 	keys *keyReader
 }
 
-func withRawMode[T any](fn func(*prompt) (T, error)) (T, error) {
+func withRawMode[T any](fn func(*prompt) (T, error)) (result T, err error) {
 	terminalInput.Lock()
 	defer terminalInput.Unlock()
 
-	fd := int(os.Stdin.Fd())
-	oldState, err := term.MakeRaw(fd)
+	restore, err := tty.MakeRaw(os.Stdin, os.Stdout)
 	if err != nil {
-		var zero T
-		return zero, err
+		return result, err
 	}
-	defer term.Restore(fd, oldState)
+	defer func() {
+		if e := restore(); e != nil {
+			err = errors.Join(err, e)
+		}
+	}()
 	if IsTerminal() {
 		fmt.Print("\x1b[?2004h")
 		defer fmt.Print("\x1b[?2004l")
@@ -54,9 +56,8 @@ func (v *prompt) write(s string) { io.WriteString(v.out, s) }
 func (v *prompt) start() {
 	v.clear()
 	if f, ok := v.out.(*os.File); ok {
-		w, h, err := term.GetSize(int(f.Fd()))
-		if err == nil && w > 0 && h > 0 {
-			v.width, v.height = w, max(1, h-1)
+		if size, ok := tty.GetSize(f); ok {
+			v.width, v.height = size.Width, max(1, size.Height-1)
 		}
 	}
 }

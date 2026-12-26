@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/adrianliechti/go-cli/shlex"
 )
 
 func completionCommand() *Command {
@@ -40,7 +42,7 @@ func (c *Command) completion(cmd *Command) error {
 	}
 	// Quote the executable name as data and use only identifier-safe bytes
 	// in the shell function name.
-	name := "'" + strings.ReplaceAll(c.Name, "'", "'\\''") + "'"
+	name := shlex.Quote(c.Name)
 	fn := fmt.Sprintf("_go_cli_%x", c.Name)
 	_, err := io.WriteString(cmd.Writer, strings.NewReplacer("@fn@", fn, "@name@", name).Replace(script))
 	return err

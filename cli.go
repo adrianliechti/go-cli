@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/term"
+	"github.com/adrianliechti/go-cli/tty"
 )
 
 var ErrUserAborted = errors.New("user aborted")
 
 func IsTerminal() bool {
-	return term.IsTerminal(int(os.Stdout.Fd()))
+	return tty.IsTerminal(os.Stdout)
 }
 
 func Info(v ...any) {

@@ -10,9 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/term"
-
 	"github.com/adrianliechti/go-cli/termtext"
+	"github.com/adrianliechti/go-cli/tty"
 )
 
 // ShowAppHelp prints help for the root of the current invocation.
@@ -149,8 +148,8 @@ type helpRows []helpRow
 
 func helpWidth(w io.Writer) int {
 	if file, ok := w.(*os.File); ok {
-		if width, _, err := term.GetSize(int(file.Fd())); err == nil && width > 0 {
-			return width
+		if size, ok := tty.GetSize(file); ok {
+			return size.Width
 		}
 	}
 	return 80
@@ -189,47 +188,15 @@ func (rows helpRows) write(b *strings.Builder, title string, cols int) {
 
 // Continuation lines start under the description, including explicit breaks.
 func writeWrapped(b *strings.Builder, text string, indent, cols int) {
-	if !strings.Contains(text, "\n") && termtext.Width(text) <= cols-indent {
-		b.WriteString(text)
-		return
-	}
 	padding := strings.Repeat(" ", indent)
-	for i, line := range strings.Split(text, "\n") {
+	for i, line := range termtext.Wrap(text, max(1, cols-indent)) {
 		if i > 0 {
 			b.WriteByte('\n')
 			if line != "" {
 				b.WriteString(padding)
 			}
 		}
-		if termtext.Width(line) <= cols-indent {
-			b.WriteString(line)
-			continue
-		}
-		pos := indent
-		for word := range strings.FieldsSeq(line) {
-			size := termtext.Width(word)
-			if pos > indent {
-				if pos+1+size > cols {
-					b.WriteString("\n" + padding)
-					pos = indent
-				} else {
-					b.WriteByte(' ')
-					pos++
-				}
-			}
-			// Some scripts do not separate words with spaces. Break long
-			// plain text only between clusters. Preserve styled words intact.
-			if size > cols-indent && cols-indent >= 2 && !strings.ContainsRune(word, '\x1b') {
-				for size > cols-indent {
-					head, rest, used := termtext.Cut(word, cols-indent)
-					b.WriteString(head)
-					b.WriteString("\n" + padding)
-					word, size = rest, size-used
-				}
-			}
-			b.WriteString(word)
-			pos += size
-		}
+		b.WriteString(line)
 	}
 }
 
