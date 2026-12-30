@@ -112,6 +112,37 @@ func TestHiddenBuiltinsAndCustomHelp(t *testing.T) {
 	}
 }
 
+func TestDefaultCommandHelp(t *testing.T) {
+	var out bytes.Buffer
+	app := cli.Command{
+		Name: "tool", DefaultCommand: "r", Version: "1.0", Writer: &out,
+		Commands: []*cli.Command{{
+			Name: "run", Aliases: []string{"r"}, Usage: "start a job",
+			Action: func(context.Context, *cli.Command) error {
+				t.Fatal("help ran the default action")
+				return nil
+			},
+		}},
+	}
+	for _, tc := range []struct{ args, want string }{
+		{"--help", "run, r (default)"},
+		{"help", "tool [command]"},
+		{"help r", "tool run [flags]"},
+		{"run -h", "tool run [flags]"},
+		{"--version", "tool 1.0\n"},
+	} {
+		out.Reset()
+		if err := app.RunArgs(t.Context(), strings.Fields(tc.args)); err != nil || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%q: output %q, error %v", tc.args, &out, err)
+		}
+	}
+	out.Reset()
+	app.Commands[0].Hidden = true
+	if err := cli.ShowAppHelp(&app); err != nil || strings.Contains(out.String(), "run") {
+		t.Errorf("hidden default: output %q, error %v", &out, err)
+	}
+}
+
 type badWriter struct{}
 
 func (badWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

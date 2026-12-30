@@ -31,6 +31,10 @@ type Command struct {
 	Commands []*Command
 	Flags    []Flag
 
+	// DefaultCommand names a direct child (or alias) to select when no
+	// subcommand matches. The child receives the remaining arguments.
+	DefaultCommand string
+
 	// Validation precedes all hooks. Before runs from root to leaf. After
 	// runs in reverse order for commands whose setup succeeded.
 	ValidateArgs func(Args) error
@@ -56,13 +60,14 @@ type Command struct {
 	ErrWriter io.Writer
 	Metadata  map[string]any
 
-	parent      *Command
-	set         *flag.FlagSet
-	flags       []*boundFlag
-	dash        int
-	group       bool
-	showHelp    bool
-	showVersion bool
+	parent       *Command
+	defaultChild *Command
+	set          *flag.FlagSet
+	flags        []*boundFlag
+	dash         int
+	group        bool
+	showHelp     bool
+	showVersion  bool
 }
 
 // Run takes a complete argument vector, including the executable name.
@@ -181,7 +186,7 @@ func (c Command) prepare(parent *Command) (*Command, error) {
 	if c.ErrWriter == nil {
 		c.ErrWriter = os.Stderr
 	}
-	seen := make(map[string]bool, len(c.Commands))
+	seen := make(map[string]*Command, len(c.Commands))
 	for _, child := range c.Commands {
 		if child == nil {
 			return nil, fmt.Errorf("%s: nil subcommand", c.FullName())
@@ -190,10 +195,23 @@ func (c Command) prepare(parent *Command) (*Command, error) {
 			if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n") {
 				return nil, fmt.Errorf("%s: invalid command name %q", c.FullName(), name)
 			}
-			if seen[name] {
+			if seen[name] != nil {
 				return nil, fmt.Errorf("%s: duplicate command %q", c.FullName(), name)
 			}
-			seen[name] = true
+			seen[name] = child
+		}
+	}
+	c.defaultChild = seen[c.DefaultCommand]
+	if c.DefaultCommand != "" {
+		if c.defaultChild == nil {
+			return nil, fmt.Errorf("%s: unknown default command %q", c.FullName(), c.DefaultCommand)
+		}
+		// Defaults can descend without consuming input. Compare the original
+		// definitions, since each command on the current path is a copy.
+		for p := &c; p.parent != nil; p = p.parent {
+			if p.parent.Command(p.Name) == c.defaultChild {
+				return nil, fmt.Errorf("%s: cyclic default command %q", c.FullName(), c.DefaultCommand)
+			}
 		}
 	}
 	if err := c.bindFlags(); err != nil {

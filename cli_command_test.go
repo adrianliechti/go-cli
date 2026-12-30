@@ -95,6 +95,143 @@ func TestNestedFlags(t *testing.T) {
 	}
 }
 
+func TestDefaultCommand(t *testing.T) {
+	var calls []string
+	app := cli.Command{
+		Name: "tool", DefaultCommand: "r",
+		Flags:  []cli.Flag{cli.StringFlag{Name: "server"}},
+		Action: func(context.Context, *cli.Command) error { return errors.New("ran the parent action") },
+		Commands: []*cli.Command{
+			{
+				Name: "run", Aliases: []string{"r"},
+				Flags: []cli.Flag{cli.StringFlag{Name: "port", Aliases: []string{"p"}}},
+				Action: func(_ context.Context, c *cli.Command) error {
+					calls = append(calls, c.FullName())
+					return nil
+				},
+			},
+			{Name: "list", Aliases: []string{"ls"}},
+		},
+	}
+	if err := app.RunArgs(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		words        []string
+		command      string
+		args         []string
+		server, port string
+		dash         int
+	}{
+		{nil, "run", nil, "", "", -1},
+		{[]string{"--server", "list"}, "run", nil, "list", "", -1},
+		{[]string{"image", "ls", "--port=80"}, "run", []string{"image", "ls"}, "", "80", -1},
+		{[]string{"--server=dev", "-p80", "image"}, "run", []string{"image"}, "dev", "80", -1},
+		{[]string{"--", "ls", "--help", ""}, "run", []string{"ls", "--help", ""}, "", "", 0},
+		{[]string{"run", "image"}, "run", []string{"image"}, "", "", -1},
+		{[]string{"--server", "dev", "list"}, "list", nil, "dev", "", -1},
+		{[]string{"ls", "image"}, "list", []string{"image"}, "", "", -1},
+	} {
+		original := slices.Clone(tc.words)
+		c, err := app.Parse(tc.words)
+		if err != nil {
+			t.Errorf("%q: %v", tc.words, err)
+			continue
+		}
+		if c.FullName() != "tool "+tc.command || !slices.Equal(c.Args(), tc.args) || c.ArgsLenAtDash() != tc.dash ||
+			c.String("server") != tc.server || c.String("port") != tc.port {
+			t.Errorf("%q: got %s with args %q, dash %d, server %q, port %q", tc.words,
+				c.FullName(), c.Args(), c.ArgsLenAtDash(), c.String("server"), c.String("port"))
+		}
+		if !slices.Equal(original, tc.words) {
+			t.Errorf("changed arguments from %q to %q", original, tc.words)
+		}
+	}
+	if !slices.Equal(calls, []string{"tool run"}) {
+		t.Fatalf("unexpected actions: %q", calls)
+	}
+}
+
+func TestNestedDefaultCommand(t *testing.T) {
+	var calls []string
+	before := func(ctx context.Context, c *cli.Command) (context.Context, error) {
+		calls = append(calls, c.Name)
+		return ctx, nil
+	}
+	app := cli.Command{
+		DefaultCommand: "image", Before: before,
+		Commands: []*cli.Command{{
+			Name: "image", DefaultCommand: "show", Before: before,
+			Commands: []*cli.Command{{
+				Name: "show", ValidateArgs: cli.ExactArgs(1),
+				Action: func(_ context.Context, c *cli.Command) error {
+					calls = append(calls, c.FullName(), c.Args().First())
+					return nil
+				},
+			}},
+		}},
+	}
+	if err := app.Run(t.Context(), []string{"tool"}); err == nil || !strings.Contains(err.Error(), "tool image show: expected 1 argument") || len(calls) != 0 {
+		t.Fatalf("validation: %v, calls %q", err, calls)
+	}
+	for _, words := range [][]string{{"alpine"}, {"show", "alpine"}, {"image", "alpine"}} {
+		calls = nil
+		if err := app.Run(t.Context(), append([]string{"tool"}, words...)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(calls, []string{"tool", "image", "tool image show", "alpine"}) {
+			t.Errorf("%q: calls %q", words, calls)
+		}
+	}
+}
+
+func TestDefaultCommandFlags(t *testing.T) {
+	app := cli.Command{
+		Name: "tool", DefaultCommand: "run",
+		Flags: []cli.Flag{
+			cli.BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+			cli.BoolFlag{Name: "local", Local: true},
+			cli.BoolFlag{Name: "parent", ActionOnly: true},
+			cli.StringFlag{Name: "server"},
+		},
+		Commands: []*cli.Command{{
+			Name:  "run",
+			Flags: []cli.Flag{cli.IntFlag{Name: "port", Aliases: []string{"p"}, Required: true}},
+		}},
+	}
+	cmd, err := app.Parse([]string{"--local", "-vp80", "--server", "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Count("verbose") != 1 || !cmd.Root().Bool("local") || cmd.Bool("local") ||
+		cmd.Int("port") != 80 || cmd.Root().String("server") != "dev" {
+		t.Fatal("lost flag scope or parsed the short group twice")
+	}
+	for _, tc := range []struct{ args, want string }{
+		{"", "tool run: required flag --port"},
+		{"--server", "tool: flag --server requires a value"},
+		{"--port", "tool run: flag --port requires a value"},
+		{"--unknown", "tool run: unknown flag"},
+		{"--parent", "cannot be used with subcommand"},
+	} {
+		if _, err := app.Parse(strings.Fields(tc.args)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestDefaultCommandConfiguration(t *testing.T) {
+	app := cli.Command{Name: "tool", DefaultCommand: "missing"}
+	if _, err := app.Parse(nil); err == nil || !strings.Contains(err.Error(), `unknown default command "missing"`) {
+		t.Fatalf("missing default: %v", err)
+	}
+	app.DefaultCommand = "tool"
+	app.Commands = []*cli.Command{&app}
+	if _, err := app.Parse(nil); err == nil || !strings.Contains(err.Error(), "cyclic default command") {
+		t.Fatalf("cyclic default: %v", err)
+	}
+}
+
 func TestForwardRemoteCommand(t *testing.T) {
 	app := cli.Command{
 		Name:  "mole",

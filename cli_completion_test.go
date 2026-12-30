@@ -92,6 +92,32 @@ func TestCompletionPreservesPositionals(t *testing.T) {
 	}
 }
 
+func TestDefaultCommandCompletion(t *testing.T) {
+	var out bytes.Buffer
+	app := cli.Command{
+		Name: "tool", DefaultCommand: "run", EnableShellCompletion: true, Writer: &out,
+		Flags: []cli.Flag{cli.BoolFlag{Name: "verbose"}},
+		Commands: []*cli.Command{
+			{Name: "run", Flags: []cli.Flag{cli.StringFlag{Name: "port"}}},
+			{Name: "list"},
+		},
+	}
+	for _, tc := range []struct{ args, want string }{
+		{"li", "list"},
+		{"--", "--verbose --help --port"},
+		{"image --po", "--port"},
+		{"--port 80 --ve", "--verbose"},
+		{"list --po", ""},
+		{"-- --po", ""},
+	} {
+		out.Reset()
+		args := append([]string{"completion", "--query", "--"}, strings.Fields(tc.args)...)
+		if err := app.RunArgs(t.Context(), args); err != nil || !slices.Equal(strings.Fields(out.String()), strings.Fields(tc.want)) {
+			t.Errorf("query %q: output %q, error %v", tc.args, &out, err)
+		}
+	}
+}
+
 func TestCompletionDoesNotInvokePassthrough(t *testing.T) {
 	var out bytes.Buffer
 	app := cli.Command{

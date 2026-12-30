@@ -45,8 +45,12 @@ func ShowCommandHelp(cmd *Command) error {
 		if _, ok := groups[child.Category]; !ok && child.Category != "" {
 			categories = append(categories, child.Category)
 		}
+		label := strings.Join(child.Names(), ", ")
+		if child == cmd.defaultChild {
+			label += " (default)"
+		}
 		groups[child.Category] = append(groups[child.Category], helpRow{
-			name: child.Name, label: strings.Join(child.Names(), ", "), usage: child.Usage,
+			name: child.Name, label: label, usage: child.Usage,
 		})
 	}
 	if len(commands) > 0 && cmd.hasHelpCommand() {

@@ -58,6 +58,12 @@ more than one color.
   supplies the name. `Run` returns errors to the caller. Help and version
   requests write to `Writer` and skip hooks and actions. Use `RunArgs(ctx, args)`
   if the caller already consumed the executable or subcommand name.
+- Set `DefaultCommand` to a direct child's name or alias to select it when
+  no subcommand is given. For example, adding `DefaultCommand: "run"` to
+  `cluster` above makes `cluster -p8080:80 alpine` work like
+  `cluster run -p8080:80 alpine`. Unmatched arguments go to the default
+  command even if the parent has an action. Explicit commands, `help`,
+  `--help`, and `--version` still work as usual.
 - Parent flags work before or after a subcommand. Use `Local: true` for a
   flag that only the parent reads, for example in its `Before` hook. Use
   `ActionOnly: true` for a flag that applies only when the parent runs its

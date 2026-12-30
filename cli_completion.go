@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/go-cli/shlex"
@@ -64,18 +65,18 @@ func (c *Command) complete(words []string, w io.Writer) error {
 			}
 			break
 		}
-		name := line.next[0]
-		words = line.next[1:]
-		if name == "help" && c.hasHelpCommand() {
+		if line.next[0] == "help" && c.hasHelpCommand() {
+			words = line.next[1:]
 			continue
 		}
 		if line.actionOnly != nil {
 			return nil
 		}
-		child := c.Command(name)
+		child, rest := c.nextCommand(line.next)
 		if child == nil {
 			return nil
 		}
+		words = rest
 		c, err = child.prepare(c)
 		if err != nil {
 			return err
@@ -86,6 +87,20 @@ func (c *Command) complete(words []string, w io.Writer) error {
 	switch {
 	case strings.HasPrefix(prefix, "-"):
 		choices = c.flagNames()
+		// Until a command is selected, flags of the visible default are
+		// valid too. Inherited flags and built-ins should appear only once.
+		for c.defaultChild != nil && !c.defaultChild.Hidden && !c.defaultChild.passthrough(0) {
+			child, err := c.defaultChild.prepare(c)
+			if err != nil {
+				return err
+			}
+			for _, name := range child.flagNames() {
+				if !slices.Contains(choices, name) {
+					choices = append(choices, name)
+				}
+			}
+			c = child
+		}
 	case c.isCompletion():
 		choices = []string{"bash", "zsh"}
 	default:
