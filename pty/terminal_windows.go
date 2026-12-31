@@ -35,26 +35,26 @@ func startDevice(cmd *exec.Cmd, size Winsize) (*device, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer theirIn.Close() // The console has its own copies.
 	out, theirOut, err := os.Pipe()
 	if err != nil {
+		theirIn.Close()
 		in.Close()
 		return nil, err
 	}
-	defer theirOut.Close()
-
 	d := &device{in: in, out: out}
 	err = windows.CreatePseudoConsole(coord(size), windows.Handle(theirIn.Fd()), windows.Handle(theirOut.Fd()), 0, &d.console)
+	// The console has its own copies. The output ends only without these.
+	theirIn.Close()
+	theirOut.Close()
 	if err != nil {
 		in.Close()
 		out.Close()
 		return nil, fmt.Errorf("pty: create console: %w", err)
 	}
 	if err := launch(cmd, d.console); err != nil {
-		go io.Copy(io.Discard, out) // See ended.
+		go d.drain()
 		d.ended()
 		in.Close()
-		out.Close()
 		return nil, err
 	}
 	return d, nil
@@ -197,12 +197,19 @@ func (d *device) ended() {
 }
 
 func (d *device) close(process *os.Process, exited <-chan struct{}) error {
-	go io.Copy(io.Discard, d.out) // See ended.
+	go d.drain()
 	go d.ended()
 	select {
 	case <-exited:
 	case <-time.After(grace):
 		_ = process.Kill()
 	}
-	return errors.Join(d.in.Close(), d.out.Close())
+	return d.in.Close()
+}
+
+// drain drops the rest of the output, for ended to return. It closes the pipe
+// only then, as that waits for a read that has begun.
+func (d *device) drain() {
+	_, _ = io.Copy(io.Discard, d.out)
+	d.out.Close()
 }
