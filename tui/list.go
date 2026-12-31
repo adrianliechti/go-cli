@@ -33,7 +33,8 @@ func (l *List[T]) Len() int {
 	return len(l.matches)
 }
 
-func (l *List[T]) item(row int) int {
+// Match returns the number of the item in a row of the matches.
+func (l *List[T]) Match(row int) int {
 	if l.matches == nil {
 		return row
 	}
@@ -46,7 +47,7 @@ func (l *List[T]) Current() int {
 	if l.cursor < 0 || l.cursor >= l.Len() {
 		return -1
 	}
-	return l.item(l.cursor)
+	return l.Match(l.cursor)
 }
 
 // Row returns the position of the cursor among the matches.
@@ -60,7 +61,7 @@ func (l *List[T]) Move(rows int) {
 // Select moves the cursor to an item if it is among the matches.
 func (l *List[T]) Select(item int) bool {
 	for row := range l.Len() {
-		if l.item(row) == item {
+		if l.Match(row) == item {
 			l.cursor = row
 			return true
 		}
@@ -77,7 +78,7 @@ func (l *List[T]) Search(query string) {
 	}
 	l.cursor, l.Scroll.Offset = 0, 0
 	for row := range l.Len() {
-		if l.Disabled == nil || !l.Disabled(l.Items[l.item(row)]) {
+		if l.Disabled == nil || !l.Disabled(l.Items[l.Match(row)]) {
 			l.cursor = row
 			break
 		}
@@ -91,7 +92,7 @@ func (l *List[T]) Visible(rows int) iter.Seq2[int, int] {
 	l.Scroll.Show(l.cursor)
 	return func(yield func(int, int) bool) {
 		for row := range min(rows, l.Len()) {
-			if !yield(row, l.item(l.Scroll.Offset+row)) {
+			if !yield(row, l.Match(l.Scroll.Offset+row)) {
 				return
 			}
 		}
