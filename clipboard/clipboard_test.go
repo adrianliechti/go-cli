@@ -130,6 +130,14 @@ func TestSystem(t *testing.T) {
 		copyWith(t, "files", picture)
 		content, err := Read()
 		if err != nil || len(content.Files) != 1 || content.Text != "" || len(content.Image) != 0 {
+			if runtime.GOOS == "darwin" {
+				types := `ObjC.import("AppKit"); const b = $.NSPasteboard.generalPasteboard; b.changeCount + " " + ObjC.deepUnwrap(b.types)`
+				for range 3 {
+					out, err := exec.Command("osascript", "-l", "JavaScript", "-e", types).CombinedOutput()
+					again, errAgain := Read()
+					t.Logf("types %s, %v; again %q, %v", out, err, again.Files, errAgain)
+				}
+			}
 			t.Fatalf("Read = %q, %q, %d bytes of image, %v; want %q", content.Files, content.Text, len(content.Image), err, picture)
 		}
 		// Systems have more than one way to write the same name.
