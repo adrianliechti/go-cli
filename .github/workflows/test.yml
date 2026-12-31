@@ -38,7 +38,7 @@ jobs:
 
       - name: Clipboard
         if: runner.os != 'Linux'
-        run: go test ./clipboard -run System -count=200
+        run: go test ./clipboard -run System -count=200 -v
         env:
           TEST_CLIPBOARD: 1
 

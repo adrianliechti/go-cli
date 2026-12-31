@@ -181,8 +181,7 @@ func copyWith(t *testing.T, kind, path string) {
 		script := map[string]string{
 			// As TIFF, like most programs of the system.
 			"image": `$.NSPasteboard.generalPasteboard.setDataForType($.NSImage.alloc.initWithContentsOfFile(path).TIFFRepresentation, "public.tiff")`,
-			// Once in a while, nothing is left of writeObjects when osascript ends.
-			"files": `$.NSPasteboard.generalPasteboard.setStringForType($.NSURL.fileURLWithPath(path).absoluteString, "public.file-url")`,
+			"files": `$.NSPasteboard.generalPasteboard.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath(path)))`,
 		}[kind]
 		cmd = exec.Command("osascript", "-l", "JavaScript", "-e", `ObjC.import("AppKit");
 			const path = $.NSProcessInfo.processInfo.environment.objectForKey("COPY");
@@ -207,7 +206,22 @@ func copyWith(t *testing.T, kind, path string) {
 		return
 	}
 	cmd.Env = append(os.Environ(), "COPY="+path)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	// About one of 100 copies leaves nothing on the clipboard of macOS, also
+	// for other programs.
+	const types = `ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.types.count`
+	count, err := exec.Command("osascript", "-l", "JavaScript", "-e", types).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(count)) == "0" {
+		t.Logf("copying again, as the clipboard is empty after %q", out)
+		copyWith(t, kind, path)
 	}
 }
