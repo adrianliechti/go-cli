@@ -1,6 +1,9 @@
 package markdown
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Parse reads a document. Every input is valid Markdown, including text that
 // ends in the middle of a construct, such as a reply that is still arriving.
@@ -12,7 +15,7 @@ func Parse(source string) *Node {
 // parseBlocks finds the structure of a document and its link definitions.
 func parseBlocks(source string) *blockParser {
 	doc := &block{node: &Node{Kind: Document}, open: true}
-	p := &blockParser{doc: doc, tip: doc, refs: map[string]reference{}}
+	p := &blockParser{doc: doc, tip: doc, refs: map[string]reference{}, footnotes: map[string]bool{}}
 
 	source = strings.ReplaceAll(source, "\x00", "\ufffd")
 	for p.start < len(source) {
@@ -57,7 +60,9 @@ type block struct {
 
 	marker marker
 	fence  fence
-	html   int // the start condition of an HTML block, from 1 to 7
+	html   int    // the start condition of an HTML block, from 1 to 7
+	math   string // the delimiter that ends a block of math
+	done   bool   // the first line of the math is all of it
 }
 
 type marker struct {
@@ -82,12 +87,12 @@ func (b *block) lastChild() *block {
 
 // leaf reports whether lines are added to the block as they are.
 func (b *block) leaf() bool {
-	return b.node.Kind == CodeBlock || b.node.Kind == HTMLBlock || b.node.Kind == Paragraph
+	return b.node.Kind == CodeBlock || b.node.Kind == HTMLBlock || b.node.Kind == MathBlock || b.node.Kind == Paragraph
 }
 
 func (b *block) accepts(kind Kind) bool {
 	switch b.node.Kind {
-	case Document, Quote, Item:
+	case Document, Quote, Item, Footnote:
 		return kind != Item
 	case List:
 		return kind == Item
@@ -100,6 +105,8 @@ type blockParser struct {
 	tip  *block // the deepest open block
 	last *block // the deepest block that the current line continues
 	refs map[string]reference
+
+	footnotes map[string]bool // labels with a text
 
 	text    string
 	number  int
@@ -218,6 +225,8 @@ func (p *blockParser) close(b *block) {
 		} else {
 			b.node.Text = trimBlankLines(content) + "\n"
 		}
+	case MathBlock:
+		b.node.Text = strings.TrimSpace(b.content.String())
 	case HTMLBlock:
 		b.node.Text = trimBlankLines(b.content.String())
 	case List:
@@ -329,6 +338,8 @@ func (p *blockParser) addLine(text string) {
 		p.appendLine()
 		if b.node.Kind == HTMLBlock && htmlBlockEnds(b.html, p.text[min(p.offset, len(p.text)):]) {
 			p.close(b)
+		} else if b.done {
+			p.close(b)
 		}
 	case p.offset < len(p.text) && !p.blank:
 		p.open(Paragraph)
@@ -380,6 +391,27 @@ func (p *blockParser) continues(b *block) (matched, done bool) {
 		}
 		for i := b.fence.offset; i > 0 && p.spaceAt(p.offset); i-- {
 			p.advance(1, true)
+		}
+		return true, false
+	case Footnote:
+		switch {
+		case p.blank && len(b.children) == 0:
+			return false, false
+		case p.blank:
+			p.skipSpace()
+		case p.indented():
+			p.advance(4, true)
+		default:
+			return false, false
+		}
+		return true, false
+	case MathBlock:
+		if body, ends := strings.CutSuffix(strings.TrimRight(p.text[p.offset:], " \t"), b.math); ends {
+			b.content.WriteString(body)
+			p.last = b
+			p.closeUnmatched()
+			p.close(b)
+			return true, true
 		}
 		return true, false
 	case HTMLBlock:
@@ -450,6 +482,30 @@ func (p *blockParser) begin(b *block, lazy bool) (started, leaf bool) {
 		p.skipSpace()
 		p.advance(n, false)
 		return true, true
+
+	case '$', '\\':
+		end, body, ok := mathStart(rest)
+		if !ok {
+			return false, false
+		}
+		math := p.open(MathBlock)
+		math.math, math.done = end, body != ""
+		math.content.WriteString(body)
+		p.offset = len(p.text)
+		return true, true
+
+	case '[':
+		n := footnoteLabel(rest)
+		if n == 0 || n == len(rest) || rest[n] != ':' {
+			return false, false
+		}
+		p.closeUnmatched()
+		p.skipSpace()
+		p.advance(n+1, false)
+		label := rest[2 : n-1]
+		p.open(Footnote).node.Text = label
+		p.footnotes[label] = true
+		return true, false
 
 	case '<':
 		// The last kind, a lone tag, cannot interrupt a paragraph.
@@ -559,6 +615,8 @@ func (p *blockParser) build(b *block) []*Node {
 	switch node.Kind {
 	case Heading:
 		node.Children = p.inlines(b.content.String())
+	case Quote:
+		p.takeAlert(b)
 	case Paragraph:
 		text, table := p.table(b.content.String())
 		node.Children = p.inlines(text)
@@ -566,6 +624,9 @@ func (p *blockParser) build(b *block) []*Node {
 			return []*Node{table}
 		} else if table != nil {
 			return []*Node{node, table}
+		}
+		if len(node.Children) == 1 && node.Children[0].Kind == Math && strings.HasPrefix(text, "$$") {
+			return []*Node{{Kind: MathBlock, Text: node.Children[0].Text}}
 		}
 	}
 	for _, child := range b.children {
@@ -575,6 +636,44 @@ func (p *blockParser) build(b *block) []*Node {
 		takeTask(node)
 	}
 	return []*Node{node}
+}
+
+// takeAlert turns a quote that begins with a line such as "[!NOTE]" or
+// "[!NOTE] Title" into an alert.
+func (p *blockParser) takeAlert(quote *block) {
+	if len(quote.children) == 0 || quote.children[0].node.Kind != Paragraph {
+		return
+	}
+	first := quote.children[0]
+	line, rest, _ := strings.Cut(first.content.String(), "\n")
+	name, ok := strings.CutPrefix(strings.TrimSpace(line), "[!")
+	name, title, closed := strings.Cut(name, "]")
+	name = strings.ToLower(name)
+	if title != "" && !isSpace(title[0]) {
+		return
+	}
+	if !ok || !closed || !slices.Contains([]string{"note", "tip", "important", "warning", "caution"}, name) {
+		return
+	}
+	quote.node.Alert = name
+	quote.node.Title = (&Node{Children: p.inlines(title)}).PlainText()
+	first.content.Reset()
+	first.content.WriteString(rest)
+	if strings.TrimSpace(rest) == "" {
+		quote.children = quote.children[1:]
+	}
+}
+
+// footnoteLabel measures "[^label]", or returns 0 for none.
+func footnoteLabel(s string) int {
+	if !strings.HasPrefix(s, "[^") {
+		return 0
+	}
+	end := strings.IndexAny(s, "] \t\n")
+	if end < 3 || s[end] != ']' || end > 100 {
+		return 0
+	}
+	return end + 1
 }
 
 // takeTask turns a leading "[ ] " or "[x] " into the item's checkbox.

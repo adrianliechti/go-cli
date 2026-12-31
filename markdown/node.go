@@ -1,5 +1,6 @@
 // Package markdown parses CommonMark with GitHub's tables, task lists,
-// strikethrough and bare URLs, and renders it as styled terminal text.
+// strikethrough, bare URLs, alerts, footnotes and math, and renders it as
+// styled terminal text.
 package markdown
 
 import "iter"
@@ -31,6 +32,11 @@ const (
 	Link
 	Image
 	HTML
+
+	MathBlock
+	Math
+	Footnote    // the block with the text
+	FootnoteRef // the inline reference to it
 )
 
 // Align is the alignment of a table column.
@@ -50,15 +56,21 @@ type Node struct {
 
 	// Text holds the literal content of Text, Code, CodeBlock, HTML and
 	// HTMLBlock nodes, with escapes and entities already resolved in Text.
+	// For Math and MathBlock it is the LaTeX source, and for Footnote and
+	// FootnoteRef the label.
 	Text string
 
 	// Level is the level of a Heading, from 1 to 6.
 	Level int
 
+	// Alert is the type of a Quote that is an alert: "note", "tip",
+	// "important", "warning" or "caution". Title is its own title, if any.
+	Alert string
+
 	// Info is the text after the opening fence of a CodeBlock.
 	Info string
 
-	// Destination and Title belong to Link and Image.
+	// Destination and Title belong to Link and Image, and Title to an alert.
 	Destination string
 	Title       string
 
@@ -102,6 +114,8 @@ func (n *Node) PlainText() string {
 	switch {
 	case n.Kind == SoftBreak || n.Kind == HardBreak:
 		return "\n"
+	case n.Kind == FootnoteRef:
+		return "[^" + n.Text + "]"
 	case len(n.Children) == 0:
 		return n.Text
 	}

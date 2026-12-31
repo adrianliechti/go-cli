@@ -366,6 +366,12 @@ For a document that grows, such as a streamed answer, keep a
 `markdown.Parse` returns the tree. `Options.Link` decides which destinations
 become hyperlinks, and `Options.Selectable` adds the marks for `termtext.Unwrap`.
 
+GitHub's alerts and footnotes work too, as do simple HTML such as `<details>`,
+`<kbd>` and `<sub>`, and LaTeX math in `$…$`, `$$…$$`, `\(…\)` and `\[…\]`. Math
+becomes Unicode text on one line, such as `∑ₖ₌₁ⁿ k = n(n+1)/2`. Other HTML and
+unknown LaTeX commands stay as they are. A code fence can name its file and
+mark lines, as in `go title="main.go" {2,4-6}`.
+
 `highlight.Render(code, "go", highlight.DefaultTheme)` colors source code and
 `highlight.Tokenize` returns the tokens. About 45 languages are built in. The
 package recognizes their words and literals in one pass and does not parse them,

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adrianliechti/go-cli/termtext"
 )
@@ -98,7 +99,7 @@ with a [link](https://a.b) and ~~more~~.
 func plain(lines []string) string { return termtext.Strip(strings.Join(lines, "\n")) }
 
 func TestRender(t *testing.T) {
-	const want = `# A b
+	const want = `A b
 
 Some long text
 with a link and
@@ -126,8 +127,8 @@ a    │    12
 
 ──────────────────
 
-<b>ref</b> [image]
-alt (x.png)`
+ref [image] alt
+(x.png)`
 	if got := plain(Render(sample, Options{Width: 18, Theme: DefaultTheme})); got != want {
 		t.Errorf("got\n%s", got)
 	}
@@ -191,7 +192,161 @@ func TestLineBreaks(t *testing.T) {
 	}
 }
 
+const extended = `# Title
+
+> [!TIP]
+> Use *this*.
+
+<details>
+<summary>Click <b>me</b></summary>
+
+Hidden $e^{i\pi} + 1 = 0$.
+
+</details>
+
+$$
+\sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+$$
+
+One.[^1] Two.[^why]
+
+[^1]: First with ` + "`code`" + `.
+[^why]: Second
+
+    more
+`
+
+func TestExtensions(t *testing.T) {
+	const want = `Title
+
+│ Tip
+│ Use this.
+
+▾ Click me
+
+Hidden e^(iπ) + 1 = 0.
+
+  ∑ₖ₌₁ⁿ k = n(n+1)/2
+
+One.¹ Two.[why]
+
+¹ First with code.
+[why] Second
+
+      more`
+	if got := plain(Render(extended, Options{Width: 60, Theme: DefaultTheme})); got != want {
+		t.Errorf("got\n%s", got)
+	}
+	var r Renderer
+	r.Options = Options{Width: 30, Theme: DefaultTheme}
+	for end := range len(extended) + 1 {
+		if got, want := r.Render(extended[:end]), Render(extended[:end], r.Options); !slices.Equal(got, want) {
+			t.Fatalf("after %q\n got %q\nwant %q", extended[:end], got, want)
+		}
+	}
+}
+
+func TestMarkedCodeLines(t *testing.T) {
+	theme := Theme{Accent: "\x1b[36m"}
+	lines := Render("```go {1,3-4}\na\nb\nc\nd\ne\n```", Options{Theme: theme})
+	for i, want := range []bool{true, false, true, true, false} {
+		if got := strings.Contains(lines[i+1], theme.Accent); got != want {
+			t.Errorf("line %d marked: %t, want %t", i+1, got, want)
+		}
+	}
+}
+
+func TestMarkersThatStillArriveAreHidden(t *testing.T) {
+	for source, want := range map[string]string{
+		"text\n-":              "text",
+		"text\n\n##":           "text",
+		"- a\n- ":              "• a",
+		"> a\n> -":             "│ a",
+		"text\n`":              "text",
+		"The answer is\n\n42.": "The answer is\n\n42.",
+		"```\na\n-":            "  1│ a\n  2│ -",
+		"-":                    "•",
+		"text\n-\n":            "text",
+	} {
+		if got := strings.TrimRight(plain(Render(source, Options{})), " "); got != want {
+			t.Errorf("%q: got %q, want %q", source, got, want)
+		}
+	}
+	// A finished underline still makes a heading.
+	if got := Render("text\n---", Options{})[0]; !strings.Contains(got, "\x1b[1m") {
+		t.Errorf("heading = %q", got)
+	}
+}
+
+// Text that only looks like an extension has to stay as it is.
+func TestExtensionsLeaveOrdinaryText(t *testing.T) {
+	for source, want := range map[string]string{
+		"It costs $5 or $10, not 7$.":          "It costs $5 or $10, not 7$.",
+		"$5-$10 and $HOME/$PATH":               "$5-$10 and $HOME/$PATH",
+		"pid $$ and `$x$`":                     "pid $$ and $x$",
+		"$$ is the pid\n\nnext":                "$$ is the pid\n\nnext",
+		"a \\$x$ b":                            "a $x$ b",
+		"Map<K, V> of <T> and <path>":          "Map<K, V> of <T> and <path>",
+		"The <b> tag":                          "The <b> tag",
+		"[^a-z] and [^1]":                      "[^a-z] and [^1]",
+		"> [!NOTE]x":                           "│ [!NOTE]x",
+		"> [!tip] Use **this**\n> x":           "│ Use this\n│ x",
+		"5~10 and 20~30, ~a~":                  "5~10 and 20~30, a",
+		"```go title=\"a b.go\"\nx\n```":       "go · a b.go\n  1│ x",
+		"> [!OTHER]\n> x":                      "│ [!OTHER] x",
+		"> [!NOTE] x":                          "│ x",
+		"<script>\nalert(1)\n</script>":        "<script>\nalert(1)\n</script>",
+		"<table><tr><td>a</td></tr></table>":   "<table><tr><td>a</td></tr></table>",
+		"a\n\n<!-- hidden -->\n\nb":            "a\n\nb",
+		"a <!-- hidden -->b":                   "a b",
+		"<ul>\n  <li>a &amp; b</li>\n</ul>":    "• a & b",
+		"H<sub>2</sub>O x<sup>2</sup><br>next": "H₂O x²\nnext",
+		"<a href=\"https://a.b\">c</a>":        "c",
+		"<b><i>a</b>":                          "<i>a",
+		"<KBD>Ctrl</KBD> <img alt=c src='d'>":  "Ctrl [image] c (d)",
+		"<h2 align=center>Name</h2>":           "Name",
+		"[^1]: https://a.b\n\nsee[^1]":         "¹ https://a.b\n\nsee¹",
+	} {
+		if got := plain(Render(source, Options{})); got != want {
+			t.Errorf("%q: got %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestMath(t *testing.T) {
+	for source, want := range map[string]string{
+		`x\in\mathbb{R}`:                                 "x ∈ ℝ",
+		`\frac{a+b}{2a}`:                                 "(a+b)/(2a)",
+		`\frac{dy}{dx}`:                                  "dy/dx",
+		`\sqrt{x+1} + \sqrt[3]{2}`:                       "√(x+1) + ∛2",
+		`a_{ij}^{-1}, x_Q, 90^\circ`:                     "aᵢⱼ⁻¹, x_Q, 90°",
+		`\left( \text{if } x \leq 1 \right)`:             "( if x ≤ 1 )",
+		`\begin{aligned} a &= b \\ c &= d \end{aligned}`: "a = b\nc = d",
+		`O(n \log n)`:                                    "O(n log n)",
+		`\unknown{x}`:                                    `\unknown{x}`,
+		`\hat{x}\`:                                       "x\u0302\\",
+		`{{\frac{`:                                       "/",
+	} {
+		if got := latexText(source); got != want {
+			t.Errorf("%s: got %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestLongInputIsFast(t *testing.T) {
+	for _, part := range []string{"$", "$$", "$a", `\(`, "<b>", "</b>", "[^1]", "<b></i>", "$$\n", "<summary>", `$\$`} {
+		start := time.Now()
+		Render(strings.Repeat(part, 20_000), Options{Width: 80})
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%q took %s", part, took)
+		}
+	}
+	latexText(strings.Repeat("{", 100_000))
+}
+
 func FuzzRender(f *testing.F) {
+	f.Add(extended, 20)
+	f.Add("<b><a href=x>$\\frac{a}$ \\(x\\)\n\\[\n<li><h1>", 3)
 	f.Add(sample, 20)
 	f.Add("- a\n\n\t- b\n1) \n<!--\n[a]: <b> 'c'\n\\", 3)
 	f.Fuzz(func(t *testing.T, source string, width int) {

@@ -44,7 +44,8 @@ type inlineParser struct {
 	text     string
 	pos      int
 	refs     map[string]reference
-	head     span // sentinel before the first span
+	notes    map[string]bool // labels of footnotes
+	head     span            // sentinel before the first span
 	tail     *span
 	delims   *delimiter
 	brackets *bracket
@@ -56,7 +57,7 @@ type inlineParser struct {
 }
 
 func (p *blockParser) inlines(text string) []*Node {
-	in := &inlineParser{text: strings.Trim(text, " \t\n"), refs: p.refs}
+	in := &inlineParser{text: strings.Trim(text, " \t\n"), refs: p.refs, notes: p.footnotes}
 	in.tail = &in.head
 	for in.pos < len(in.text) {
 		in.parse()
@@ -124,7 +125,16 @@ func (p *inlineParser) parse() {
 	switch c := p.text[p.pos]; c {
 	case '\n':
 		p.lineBreak()
+	case '$':
+		if !p.inlineMath() {
+			n := run(p.text[p.pos:], '$')
+			p.addText(p.text[p.pos : p.pos+n])
+			p.pos += n
+		}
 	case '\\':
+		if strings.HasPrefix(p.text[p.pos:], `\(`) && p.inlineMath() {
+			return
+		}
 		p.pos++
 		switch {
 		case p.pos < len(p.text) && p.text[p.pos] == '\n':
@@ -142,6 +152,11 @@ func (p *inlineParser) parse() {
 	case '*', '_', '~':
 		p.delimiter(c)
 	case '[':
+		if n := footnoteLabel(p.text[p.pos:]); n > 0 && p.notes[p.text[p.pos+2:p.pos+n-1]] {
+			p.add(&Node{Kind: FootnoteRef, Text: p.text[p.pos+2 : p.pos+n-1]})
+			p.pos += n
+			return
+		}
 		p.open(false)
 	case '!':
 		if strings.HasPrefix(p.text[p.pos:], "![") {
@@ -172,7 +187,7 @@ func (p *inlineParser) plain() {
 	start := p.pos
 	for p.pos < len(p.text) {
 		c := p.text[p.pos]
-		if strings.IndexByte("\n\\`*_~[]!<&", c) >= 0 {
+		if strings.IndexByte("\n\\`*_~[]!<&$", c) >= 0 {
 			break
 		}
 		if n := p.bareURL(); n > 0 {
@@ -271,7 +286,7 @@ func (p *inlineParser) delimiter(c byte) {
 
 	s := p.addText(p.text[p.pos : p.pos+n])
 	p.pos += n
-	if c == '~' && n > 2 {
+	if c == '~' && (n > 2 || n == 1 && unicode.IsDigit(before) && unicode.IsDigit(after)) { // 5~10 is a range
 		return
 	}
 	d := &delimiter{span: s, char: c, count: n, original: n, canOpen: left, canClose: right, prev: p.delims}
