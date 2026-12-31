@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,12 +31,14 @@ type Terminal struct {
 	events   chan Event
 	done     chan struct{}
 	stopOnce sync.Once
-	restore  func()
+	restore  func() error // from raw mode
+	unwatch  func()
 
 	width  int
 	height int
 	frame  []string // what the screen shows
 	mouse  bool
+	title  string
 }
 
 const (
@@ -51,6 +54,8 @@ const (
 	// to the alternate screen, so it starts after and ends before it.
 	pushKeyboard = "\x1b[>1u"
 	popKeyboard  = "\x1b[<u"
+	enableMouse  = "\x1b[?1000;1002;1006h"
+	disableMouse = "\x1b[?1000;1002;1006l"
 )
 
 // NewTerminal uses standard input and output.
@@ -72,21 +77,14 @@ func NewVirtualTerminal(in io.Reader, out io.Writer, width, height int) *Termina
 // Start takes over the screen and begins to send events. Defer Stop to give
 // the screen back.
 func (t *Terminal) Start() error {
-	in, _ := t.in.(*os.File)
-	out, _ := t.out.(*os.File)
-	if in != nil && out != nil {
-		restore, err := tty.MakeRaw(in, out)
-		if err != nil {
-			return err
-		}
+	if err := t.enter(); err != nil {
+		return err
+	}
+	if in, out := t.files(); in != nil && out != nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		t.restore = func() {
-			cancel()
-			restore()
-		}
+		t.unwatch = cancel
 		go t.watchResize(tty.WatchSize(ctx, out, in), tty.Size{Width: t.width, Height: t.height})
 	}
-	t.write(saveTitle + enableReports + enterScreen + pushKeyboard)
 	startInput(t.in, t.events, t.done)
 	return nil
 }
@@ -95,12 +93,62 @@ func (t *Terminal) Start() error {
 func (t *Terminal) Stop() {
 	t.stopOnce.Do(func() {
 		close(t.done)
-		t.EnableMouse(false)
-		t.write(popKeyboard + leaveScreen + disableReports + resetTitle + "\x1b[0m\x1b[?25h")
-		if t.restore != nil {
-			t.restore()
+		if t.unwatch != nil {
+			t.unwatch()
 		}
+		t.leave()
 	})
+}
+
+// Suspend gives the screen back and stops the program until the shell
+// continues it, which is what Ctrl+Z does in programs without raw mode.
+// Render draws the whole screen after it. A program that no shell waits for
+// just goes on. Suspend returns [errors.ErrUnsupported] on Windows, which has
+// no such thing, and for a virtual terminal.
+func (t *Terminal) Suspend() error {
+	if in, out := t.files(); !canSuspend || in == nil || out == nil {
+		return errors.ErrUnsupported
+	}
+	t.leave()
+	stopProcess()
+	return t.enter()
+}
+
+// files returns the streams that are files, and can be a terminal.
+func (t *Terminal) files() (in, out *os.File) {
+	in, _ = t.in.(*os.File)
+	out, _ = t.out.(*os.File)
+	return in, out
+}
+
+func (t *Terminal) enter() error {
+	if in, out := t.files(); in != nil && out != nil {
+		restore, err := tty.MakeRaw(in, out)
+		if err != nil {
+			return err
+		}
+		t.restore = restore
+	}
+	t.write(saveTitle + enableReports + enterScreen + pushKeyboard)
+	if t.title != "" {
+		t.write(t.title)
+	}
+	if t.mouse {
+		t.write(enableMouse)
+	}
+	t.frame = nil
+	return nil
+}
+
+func (t *Terminal) leave() {
+	if t.mouse {
+		t.write(disableMouse)
+	}
+	t.write(popKeyboard + leaveScreen + disableReports + resetTitle + "\x1b[0m\x1b[?25h")
+	if t.restore != nil {
+		t.restore()
+		t.restore = nil
+	}
 }
 
 func (t *Terminal) write(s string) { io.WriteString(t, s) }
@@ -147,9 +195,9 @@ func (t *Terminal) EnableMouse(on bool) {
 	}
 	t.mouse = on
 	if on {
-		t.write("\x1b[?1000;1002;1006h")
+		t.write(enableMouse)
 	} else {
-		t.write("\x1b[?1000;1002;1006l")
+		t.write(disableMouse)
 	}
 }
 
@@ -163,7 +211,8 @@ func (t *Terminal) SetTitle(title string) {
 		}
 		return r
 	}, title)
-	t.write("\x1b]2;" + title + "\x1b\\")
+	t.title = "\x1b]2;" + title + "\x1b\\"
+	t.write(t.title)
 }
 
 // Bell asks for the terminal's audible or visual notification.

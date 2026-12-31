@@ -197,7 +197,7 @@ func TestStopRestoresTerminalExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := 0
-	terminal.restore = func() { restored++ }
+	terminal.restore = func() error { restored++; return nil }
 	terminal.EnableMouse(true)
 	terminal.Stop()
 	first := output.String()

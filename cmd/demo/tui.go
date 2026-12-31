@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -62,7 +63,11 @@ func read(_ context.Context, cmd *cli.Command) error {
 				r.page.HandleMouse(ev)
 			}
 		case tui.KeyEvent:
-			if !r.handleKey(ev) {
+			if ev.Key == tui.KeyCtrl && ev.Rune == 'z' {
+				if err := terminal.Suspend(); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+					return err
+				}
+			} else if !r.handleKey(ev) {
 				return nil
 			}
 		}
