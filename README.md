@@ -191,9 +191,13 @@ return term.Wait()
 ```
 
 Write input to the terminal, with `"\r"` for Enter, and change its size with
-`Resize`. `Busy` reports whether a shell runs a command. `Close` hangs up, and
-kills the program if it does not end. `pty.Supported` is false on other
-platforms.
+`Resize`. `Foreground` returns the process that a shell runs right now, or 0.
+`Close` hangs up, and kills the program if it does not end. `pty.Supported` is
+false on other platforms.
+
+Many versions of Windows drop images and other new sequences. A terminal
+emulator can bring Microsoft's current `conpty.dll` along, with its
+`OpenConsole.exe`, and call `pty.LoadConsole(path)` before it starts programs.
 
 On Linux and macOS, a terminal is also a file. `pty.StartWithSize` returns it
 and attaches it to each unset standard stream. The command keeps its context
@@ -225,6 +229,11 @@ Have the callback return when its context is canceled. For a longer-lived
 session call `restore, err := tty.MakeRaw(os.Stdin, os.Stdout)`, check the
 error, and defer `restore()`. On Windows this also enables and restores
 virtual terminal output when stdout is a console.
+
+`tty.IsLight(os.Stdin, os.Stdout)` reports whether the background is light, for
+a program to choose its colors. It asks the terminal and falls back to
+`COLORFGBG`. Call it before anything else reads the input. On Windows, only the
+variable counts.
 
 ### Clipboard
 
@@ -396,10 +405,14 @@ for {
     case tui.ResizeEvent:
         terminal.Resized(ev.Width, ev.Height)
     case tui.KeyEvent:
-        if ev.Key == tui.KeyEsc {
+        switch {
+        case ev.Key == tui.KeyEsc:
             return nil
+        case ev.Key == tui.KeyCtrl && ev.Rune == 'z':
+            terminal.Suspend()
+        default:
+            list.HandleKey(ev)
         }
-        list.HandleKey(ev)
     }
 }
 ```
@@ -408,6 +421,9 @@ for {
 the cursor, the query and the visible rows, and leave the look to the program.
 `Overlay` draws a panel on top of a frame, `Center` places it and `Box` gives it
 a border. `NewVirtualTerminal` runs a program against other streams in tests.
+
+Ctrl+Z arrives as a key. Call `Suspend` for it to do what it does elsewhere: the
+program stops, and draws its screen again once the shell continues it.
 
 Run `go run ./cmd/demo tui README.md` for a small reader that uses all of them.
 
