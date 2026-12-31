@@ -18,7 +18,7 @@ type Terminal struct {
 }
 
 // grace is how long a program has to end after its terminal closed.
-const grace = 500 * time.Millisecond
+const grace = 2 * time.Second
 
 // StartTerminal runs cmd in a new terminal, which is all of its standard
 // streams. The caller must close the terminal, and use its Wait method in
@@ -55,13 +55,14 @@ func (t *Terminal) Write(p []byte) (int, error) { return t.device.write(p) }
 // Resize changes the size. Windows has none in pixels.
 func (t *Terminal) Resize(size Winsize) error { return t.device.resize(size) }
 
-// Busy reports whether the program, a shell, runs another one right now.
-func (t *Terminal) Busy() bool {
+// Foreground returns the ID of the process that the program, a shell, runs
+// right now. It is 0 while the shell waits at its prompt.
+func (t *Terminal) Foreground() int {
 	select {
 	case <-t.exited:
-		return false
+		return 0
 	default:
-		return t.device.busy(t.cmd.Process.Pid)
+		return t.device.foreground(t.cmd.Process.Pid)
 	}
 }
 

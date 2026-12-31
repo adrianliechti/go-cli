@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -17,10 +18,61 @@ import (
 // Supported reports whether this platform has terminals for programs.
 const Supported = true
 
+// consoleAPI has the functions for pseudo consoles.
+type consoleAPI struct {
+	create func(size windows.Coord, in, out windows.Handle, flags uint32, console *windows.Handle) error
+	resize func(console windows.Handle, size windows.Coord) error
+	close  func(console windows.Handle)
+	flags  uint32
+}
+
+var consoles = consoleAPI{windows.CreatePseudoConsole, windows.ResizePseudoConsole, windows.ClosePseudoConsole, 0}
+
+// LoadConsole takes the pseudo consoles from a conpty.dll that comes with the
+// program, next to its OpenConsole.exe, in place of those of Windows. They
+// pass on images and other new sequences, which many versions of Windows do
+// not, and measure text in grapheme clusters. Call it before StartTerminal.
+//
+// Microsoft publishes both files as Microsoft.Windows.Console.ConPTY.
+func LoadConsole(path string) error {
+	dll, err := windows.LoadDLL(path)
+	if err != nil {
+		return err
+	}
+	create, err1 := dll.FindProc("ConptyCreatePseudoConsole")
+	resize, err2 := dll.FindProc("ConptyResizePseudoConsole")
+	closing, err3 := dll.FindProc("ConptyClosePseudoConsole")
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return err
+	}
+	value := func(size windows.Coord) uintptr { return uintptr(uint32(uint16(size.X)) | uint32(uint16(size.Y))<<16) }
+	result := func(code uintptr) error {
+		if int32(code) < 0 {
+			return windows.Errno(uint32(code))
+		}
+		return nil
+	}
+	const widthGraphemes = 0x08 // PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES
+	consoles = consoleAPI{
+		create: func(size windows.Coord, in, out windows.Handle, flags uint32, console *windows.Handle) error {
+			code, _, _ := create.Call(value(size), uintptr(in), uintptr(out), uintptr(flags), uintptr(unsafe.Pointer(console)))
+			return result(code)
+		},
+		resize: func(console windows.Handle, size windows.Coord) error {
+			code, _, _ := resize.Call(uintptr(console), value(size))
+			return result(code)
+		},
+		close: func(console windows.Handle) { closing.Call(uintptr(console)) },
+		flags: widthGraphemes,
+	}
+	return nil
+}
+
 // Windows versions before 1809 have no pseudo consoles.
 var createConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole")
 
 type device struct {
+	api     consoleAPI
 	in, out *os.File
 
 	mu      sync.Mutex
@@ -41,8 +93,8 @@ func startDevice(cmd *exec.Cmd, size Winsize) (*device, error) {
 		in.Close()
 		return nil, err
 	}
-	d := &device{in: in, out: out}
-	err = windows.CreatePseudoConsole(coord(size), windows.Handle(theirIn.Fd()), windows.Handle(theirOut.Fd()), 0, &d.console)
+	d := &device{api: consoles, in: in, out: out}
+	err = d.api.create(coord(size), windows.Handle(theirIn.Fd()), windows.Handle(theirOut.Fd()), d.api.flags, &d.console)
 	// The console has its own copies. The output ends only without these.
 	theirIn.Close()
 	theirOut.Close()
@@ -164,23 +216,28 @@ func (d *device) resize(size Winsize) error {
 	if d.console == 0 {
 		return os.ErrClosed
 	}
-	return windows.ResizePseudoConsole(d.console, coord(size))
+	return d.api.resize(d.console, coord(size))
 }
 
-// busy looks for a child process, as a console has no foreground program.
-func (d *device) busy(pid int) bool {
+// foreground looks for a child process, as a console has no foreground
+// program.
+func (d *device) foreground(shell int) int {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer windows.CloseHandle(snapshot)
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		if entry.ParentProcessID == uint32(pid) && entry.ProcessID != uint32(pid) {
-			return true
+		if entry.ParentProcessID != uint32(shell) || entry.ProcessID == uint32(shell) {
+			continue
+		}
+		// The host of a console is no program of the user.
+		if name := windows.UTF16ToString(entry.ExeFile[:]); !strings.EqualFold(name, "conhost.exe") && !strings.EqualFold(name, "OpenConsole.exe") {
+			return int(entry.ProcessID)
 		}
 	}
-	return false
+	return 0
 }
 
 // ended closes the console, which goes on without its program otherwise. That
@@ -192,7 +249,7 @@ func (d *device) ended() {
 	d.console = 0
 	d.mu.Unlock()
 	if console != 0 {
-		windows.ClosePseudoConsole(console)
+		d.api.close(console)
 	}
 }
 

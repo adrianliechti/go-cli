@@ -47,6 +47,13 @@ func TestTerminalProgram(t *testing.T) {
 		for {
 			fmt.Println(strings.Repeat("flood", 10))
 		}
+	case "image":
+		restore, err := tty.MakeRaw(os.Stdin, os.Stdout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer restore()
+		fmt.Print("\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\end")
 	case "stubborn":
 		signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 		fmt.Println("ready")
@@ -104,8 +111,22 @@ func startTerminal(t *testing.T, cmd *exec.Cmd) (*pty.Terminal, *screen) {
 	t.Cleanup(func() { term.Close() })
 	s := &screen{end: make(chan error, 1)}
 	go func() {
-		_, err := io.Copy(s, term)
-		s.end <- err
+		buf := make([]byte, 4096)
+		for {
+			n, err := term.Read(buf)
+			s.Write(buf[:n])
+			// Newer consoles wait for the terminal to tell what it can do.
+			if strings.Contains(string(buf[:n]), "\x1b[c") {
+				io.WriteString(term, "\x1b[?62;22c")
+			}
+			if err == io.EOF {
+				err = nil
+			}
+			if err != nil || n == 0 {
+				s.end <- err
+				return
+			}
+		}
 	}()
 	return term, s
 }
@@ -149,8 +170,8 @@ func TestTerminal(t *testing.T) {
 		t.Errorf("the output ended with %v", err)
 	}
 	screen.await(t, "line=hello,size=90x40")
-	if term.Busy() {
-		t.Error("busy after the end")
+	if pid := term.Foreground(); pid != 0 {
+		t.Errorf("program %d after the end", pid)
 	}
 
 	if err := term.Close(); err != nil {
@@ -195,7 +216,34 @@ func TestTerminalClose(t *testing.T) {
 	})
 }
 
-func TestTerminalBusy(t *testing.T) {
+// TestConsole runs what depends on the console once more with the one that
+// Microsoft publishes for programs to bring along.
+func TestConsole(t *testing.T) {
+	if err := pty.LoadConsole(filepath.Join(t.TempDir(), "missing.dll")); err == nil {
+		t.Error("loaded a missing file")
+	}
+	path := os.Getenv("TEST_CONPTY")
+	if path == "" {
+		t.Skip("needs TEST_CONPTY")
+	}
+	if err := pty.LoadConsole(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("program", TestTerminal)
+	t.Run("close", TestTerminalClose)
+	t.Run("foreground", TestTerminalForeground)
+	t.Run("missing", TestTerminalRefusesCommand)
+	term, screen := startTerminal(t, terminalProgram("image"))
+	screen.await(t, "end")
+	if image := "\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\"; !strings.Contains(screen.String(), image) {
+		t.Errorf("the image does not get through: %q", screen)
+	}
+	if err := within(t, 20*time.Second, "Wait", term.Wait); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTerminalForeground(t *testing.T) {
 	shell, command := exec.Command("/bin/sh"), "sleep 30\r"
 	if runtime.GOOS == "windows" {
 		shell, command = exec.Command("cmd.exe"), "ping -n 30 127.0.0.1\r"
@@ -203,11 +251,11 @@ func TestTerminalBusy(t *testing.T) {
 	shell.Env = append(os.Environ(), "PS1=ready>", "PROMPT=ready$G", "ENV=")
 	term, screen := startTerminal(t, shell)
 	screen.await(t, "ready>")
-	eventually(t, func() bool { return !term.Busy() }, func() string { return "busy at the prompt" })
+	eventually(t, func() bool { return term.Foreground() == 0 }, func() string { return "a program at the prompt" })
 	if _, err := io.WriteString(term, command); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, term.Busy, func() string { return "not busy with a command: " + screen.String() })
+	eventually(t, func() bool { return term.Foreground() > 0 }, func() string { return "no program: " + screen.String() })
 }
 
 func TestTerminalRefusesCommand(t *testing.T) {

@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// LoadConsole is for Windows only.
+func LoadConsole(string) error { return ErrUnsupported }
+
 type device struct{ master *os.File }
 
 func startDevice(cmd *exec.Cmd, size Winsize) (*device, error) {
@@ -33,9 +36,12 @@ func (d *device) write(p []byte) (int, error) { return d.master.Write(p) }
 
 func (d *device) resize(size Winsize) error { return Setsize(d.master, &size) }
 
-func (d *device) busy(pid int) bool {
+func (d *device) foreground(shell int) int {
 	group, err := ForegroundProcessGroup(d.master)
-	return err == nil && group > 0 && group != pid
+	if err != nil || group == shell {
+		return 0
+	}
+	return group
 }
 
 func (d *device) ended() {}
@@ -50,6 +56,8 @@ func (d *device) close(process *os.Process, exited <-chan struct{}) error {
 	// A shell passes SIGHUP on to its jobs, which are in other process groups.
 	// SIGKILL would leave them running.
 	_ = syscall.Kill(-process.Pid, syscall.SIGHUP)
+	// One that is stopped would not notice.
+	_ = syscall.Kill(-process.Pid, syscall.SIGCONT)
 	select {
 	case <-exited:
 	case <-time.After(grace):
