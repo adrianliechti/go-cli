@@ -497,7 +497,7 @@ func linkDestination(s string) (string, int) {
 			case '\\':
 				i++
 			case '>':
-				return unescape(s[1:i]), i + 1
+				return unescapeDestination(s[1:i]), i + 1
 			case '<', '\n':
 				return "", -1
 			}
@@ -523,7 +523,7 @@ func linkDestination(s string) (string, int) {
 	if depth > 0 || i == 0 && (s == "" || s[0] != ')') {
 		return "", -1
 	}
-	return unescape(s[:i]), i
+	return unescapeDestination(s[:i]), i
 }
 
 // linkTitle returns the length of a quoted title, or 0 for none.
@@ -616,6 +616,15 @@ func lineEnd(s string) int {
 		return len(line) + 1
 	}
 	return len(line)
+}
+
+// unescapeDestination keeps the backslashes of a Windows path, unlike
+// CommonMark, which turns C:\Users\me\.config into C:\Users\me.config.
+func unescapeDestination(s string) string {
+	if len(s) > 3 && isAlpha(s[0]) && s[1:3] == `:\` {
+		return strings.ReplaceAll(s, `\\`, `\`)
+	}
+	return unescape(s)
 }
 
 // unescape resolves backslash escapes and entities.

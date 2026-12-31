@@ -245,3 +245,16 @@ func TestSelectable(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsPathsKeepTheirBackslashes(t *testing.T) {
+	for source, want := range map[string]string{
+		`[a](C:\Users\me\.config\_x.go)`:     `C:\Users\me\.config\_x.go`,
+		`[a](<C:\Users\me\.config\a b.go>)`:  `C:\Users\me\.config\a b.go`,
+		`[a](C:\\Users\\me\\.config\\_x.go)`: `C:\Users\me\.config\_x.go`,
+		`[a](https://example.com/\_x)`:       `https://example.com/_x`,
+	} {
+		if got := Parse(source).Children[0].Children[0].Destination; got != want {
+			t.Errorf("%s: %q, want %q", source, got, want)
+		}
+	}
+}
