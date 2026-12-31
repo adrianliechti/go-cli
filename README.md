@@ -174,33 +174,33 @@ command := shlex.Join([]string{"printf", "%s", "$HOME"}) // prints literal $HOME
 
 ### Pseudo-terminals
 
-Use [pty](pty) to give a program an interactive terminal on Linux or macOS.
-`StartWithSize` sets the initial dimensions before the child runs. The child
-leads its own session and gets the terminal on each unset standard stream.
+Use [pty](pty) to run a program in a terminal of its own on Linux, macOS and
+Windows (ConPTY). The terminal is all of the program's standard streams.
 
 ```go
 // import "github.com/adrianliechti/go-cli/pty"
-cmd := exec.Command("stty", "size")
-master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 120})
+term, err := pty.StartTerminal(exec.Command("git", "log"), pty.Winsize{Rows: 24, Cols: 120})
 if err != nil {
     return err
 }
-defer master.Close()
-out, readErr := io.ReadAll(master)
-if err := cmd.Wait(); err != nil {
+defer term.Close()
+if _, err := io.Copy(os.Stdout, term); err != nil {
     return err
 }
-// Linux can report EIO when the last terminal handle closes.
-if readErr != nil && !errors.Is(readErr, syscall.EIO) {
-    return readErr
-}
-fmt.Print(string(out)) // 24 120
+return term.Wait()
 ```
 
-Write input to `master` and read output from it. Use `pty.Setsize` to resize
-it or `pty.InheritSize(os.Stdin, master)` to copy the local dimensions.
-Call `cmd.Wait` to reap the child and close the master when done. Check
-`pty.Supported` before using a PTY on other platforms.
+Write input to the terminal, with `"\r"` for Enter, and change its size with
+`Resize`. `Busy` reports whether a shell runs a command. `Close` hangs up, and
+kills the program if it does not end. `pty.Supported` is false on other
+platforms.
+
+On Linux and macOS, a terminal is also a file. `pty.StartWithSize` returns it
+and attaches it to each unset standard stream. The command keeps its context
+and process attributes, and the caller calls `cmd.Wait`. `pty.Setsize` resizes
+it, and `pty.InheritSize(os.Stdin, master)` copies the local dimensions. On
+Linux, reading ends with `EIO` in place of `io.EOF`. These functions return
+`pty.ErrUnsupported` on Windows.
 
 ### Local terminal
 

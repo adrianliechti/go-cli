@@ -9,10 +9,7 @@ import (
 	"github.com/adrianliechti/go-cli/pty"
 )
 
-func TestUnsupported(t *testing.T) {
-	if pty.Supported {
-		t.Error("reported PTY support")
-	}
+func TestFilesAreUnsupported(t *testing.T) {
 	if m, tty, err := pty.Open(); m != nil || tty != nil || err != pty.ErrUnsupported {
 		t.Errorf("Open() = %v, %v, %v", m, tty, err)
 	}

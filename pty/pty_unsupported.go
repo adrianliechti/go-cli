@@ -7,9 +7,6 @@ import (
 	"os/exec"
 )
 
-// Supported reports whether this platform has a PTY implementation.
-const Supported = false
-
 func Open() (*os.File, *os.File, error) { return nil, nil, ErrUnsupported }
 
 func StartWithSize(*exec.Cmd, *Winsize) (*os.File, error) { return nil, ErrUnsupported }
