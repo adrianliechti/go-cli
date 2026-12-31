@@ -130,14 +130,6 @@ func TestSystem(t *testing.T) {
 		copyWith(t, "files", picture)
 		content, err := Read()
 		if err != nil || len(content.Files) != 1 || content.Text != "" || len(content.Image) != 0 {
-			if runtime.GOOS == "darwin" {
-				types := `ObjC.import("AppKit"); const b = $.NSPasteboard.generalPasteboard; b.changeCount + " " + ObjC.deepUnwrap(b.types)`
-				for range 3 {
-					out, err := exec.Command("osascript", "-l", "JavaScript", "-e", types).CombinedOutput()
-					again, errAgain := Read()
-					t.Logf("types %s, %v; again %q, %v", out, err, again.Files, errAgain)
-				}
-			}
 			t.Fatalf("Read = %q, %q, %d bytes of image, %v; want %q", content.Files, content.Text, len(content.Image), err, picture)
 		}
 		// Systems have more than one way to write the same name.
@@ -189,7 +181,8 @@ func copyWith(t *testing.T, kind, path string) {
 		script := map[string]string{
 			// As TIFF, like most programs of the system.
 			"image": `$.NSPasteboard.generalPasteboard.setDataForType($.NSImage.alloc.initWithContentsOfFile(path).TIFFRepresentation, "public.tiff")`,
-			"files": `$.NSPasteboard.generalPasteboard.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath(path)))`,
+			// Once in a while, nothing is left of writeObjects when osascript ends.
+			"files": `$.NSPasteboard.generalPasteboard.setStringForType($.NSURL.fileURLWithPath(path).absoluteString, "public.file-url")`,
 		}[kind]
 		cmd = exec.Command("osascript", "-l", "JavaScript", "-e", `ObjC.import("AppKit");
 			const path = $.NSProcessInfo.processInfo.environment.objectForKey("COPY");
