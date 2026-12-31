@@ -1,0 +1,113 @@
+// Package markdown parses CommonMark with GitHub's tables, task lists,
+// strikethrough and bare URLs, and renders it as styled terminal text.
+package markdown
+
+import "iter"
+
+// Kind identifies a block or inline element.
+type Kind uint8
+
+const (
+	Document Kind = iota
+	Paragraph
+	Heading
+	Quote
+	List
+	Item
+	CodeBlock
+	HTMLBlock
+	Rule
+	Table
+	Row
+	Cell
+
+	Text
+	SoftBreak
+	HardBreak
+	Code
+	Emphasis
+	Strong
+	Strike
+	Link
+	Image
+	HTML
+)
+
+// Align is the alignment of a table column.
+type Align uint8
+
+const (
+	AlignNone Align = iota
+	AlignLeft
+	AlignCenter
+	AlignRight
+)
+
+// Node is one element of a parsed document.
+type Node struct {
+	Kind     Kind
+	Children []*Node
+
+	// Text holds the literal content of Text, Code, CodeBlock, HTML and
+	// HTMLBlock nodes, with escapes and entities already resolved in Text.
+	Text string
+
+	// Level is the level of a Heading, from 1 to 6.
+	Level int
+
+	// Info is the text after the opening fence of a CodeBlock.
+	Info string
+
+	// Destination and Title belong to Link and Image.
+	Destination string
+	Title       string
+
+	// Auto is set for a Link that is only a URL or an email address.
+	Auto bool
+
+	// Ordered, Start and Tight belong to List. In a tight list no blank
+	// line separates the items or their content.
+	Ordered bool
+	Start   int
+	Tight   bool
+
+	// Task and Checked belong to Item.
+	Task    bool
+	Checked bool
+
+	// Align has one entry for each column of a Table. The first Row is
+	// the header, and every Row has the same number of cells.
+	Align []Align
+}
+
+// All yields the node and all its descendants in document order.
+func (n *Node) All() iter.Seq[*Node] {
+	return func(yield func(*Node) bool) { n.walk(yield) }
+}
+
+func (n *Node) walk(yield func(*Node) bool) bool {
+	if !yield(n) {
+		return false
+	}
+	for _, child := range n.Children {
+		if !child.walk(yield) {
+			return false
+		}
+	}
+	return true
+}
+
+// PlainText returns the text of the node without any markup.
+func (n *Node) PlainText() string {
+	switch {
+	case n.Kind == SoftBreak || n.Kind == HardBreak:
+		return "\n"
+	case len(n.Children) == 0:
+		return n.Text
+	}
+	var text string
+	for _, child := range n.Children {
+		text += child.PlainText()
+	}
+	return text
+}

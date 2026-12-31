@@ -1,7 +1,7 @@
 # go-cli
 
-Build command-line tools with nested commands, Go flags, and interactive prompts.
-Requires Go 1.25 or later and uses `golang.org/x/term`, `golang.org/x/sys`,
+Build command-line tools with nested commands, Go flags, interactive prompts,
+and full-screen terminal interfaces. Requires Go 1.25 or later and uses `golang.org/x/term`, `golang.org/x/sys`,
 and `golang.org/x/text`.
 
 ```go
@@ -174,33 +174,37 @@ command := shlex.Join([]string{"printf", "%s", "$HOME"}) // prints literal $HOME
 
 ### Pseudo-terminals
 
-Use [pty](pty) to give a program an interactive terminal on Linux or macOS.
-`StartWithSize` sets the initial dimensions before the child runs. The child
-leads its own session and gets the terminal on each unset standard stream.
+Use [pty](pty) to run a program in a terminal of its own on Linux, macOS and
+Windows (ConPTY). The terminal is all of the program's standard streams.
 
 ```go
 // import "github.com/adrianliechti/go-cli/pty"
-cmd := exec.Command("stty", "size")
-master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 120})
+term, err := pty.StartTerminal(exec.Command("git", "log"), pty.Winsize{Rows: 24, Cols: 120})
 if err != nil {
     return err
 }
-defer master.Close()
-out, readErr := io.ReadAll(master)
-if err := cmd.Wait(); err != nil {
+defer term.Close()
+if _, err := io.Copy(os.Stdout, term); err != nil {
     return err
 }
-// Linux can report EIO when the last terminal handle closes.
-if readErr != nil && !errors.Is(readErr, syscall.EIO) {
-    return readErr
-}
-fmt.Print(string(out)) // 24 120
+return term.Wait()
 ```
 
-Write input to `master` and read output from it. Use `pty.Setsize` to resize
-it or `pty.InheritSize(os.Stdin, master)` to copy the local dimensions.
-Call `cmd.Wait` to reap the child and close the master when done. Check
-`pty.Supported` before using a PTY on other platforms.
+Write input to the terminal, with `"\r"` for Enter, and change its size with
+`Resize`. `Foreground` returns the process that a shell runs right now, or 0.
+`Close` hangs up, and kills the program if it does not end. `pty.Supported` is
+false on other platforms.
+
+Many versions of Windows drop images and other new sequences. A terminal
+emulator can bring Microsoft's current `conpty.dll` along, with its
+`OpenConsole.exe`, and call `pty.LoadConsole(path)` before it starts programs.
+
+On Linux and macOS, a terminal is also a file. `pty.StartWithSize` returns it
+and attaches it to each unset standard stream. The command keeps its context
+and process attributes, and the caller calls `cmd.Wait`. `pty.Setsize` resizes
+it, and `pty.InheritSize(os.Stdin, master)` copies the local dimensions. On
+Linux, reading ends with `EIO` in place of `io.EOF`. These functions return
+`pty.ErrUnsupported` on Windows.
 
 ### Local terminal
 
@@ -225,6 +229,31 @@ Have the callback return when its context is canceled. For a longer-lived
 session call `restore, err := tty.MakeRaw(os.Stdin, os.Stdout)`, check the
 error, and defer `restore()`. On Windows this also enables and restores
 virtual terminal output when stdout is a console.
+
+`tty.IsLight(os.Stdin, os.Stdout)` reports whether the background is light, for
+a program to choose its colors. It asks the terminal and falls back to
+`COLORFGBG`. Call it before anything else reads the input. On Windows, only the
+variable counts.
+
+### Clipboard
+
+Use [clipboard](clipboard) to exchange text, files and images with other programs:
+
+```go
+// import "github.com/adrianliechti/go-cli/clipboard"
+content, err := clipboard.Read() // content.Files, content.Text, content.Image
+confirmed, err := clipboard.Write("text", os.Stdout)
+```
+
+It calls the Windows API, `osascript` and `pbcopy` on macOS, and `wl-copy`,
+`xclip` or `xsel` elsewhere. In WSL it also reaches the clipboard of Windows.
+Over SSH, inside tmux and without any of these tools `Write` asks the terminal
+to copy, with OSC 52. Terminals do not answer, so `confirmed` is false if
+nothing else did the job. `Read` returns `clipboard.ErrRemote` over SSH, where
+only pasting in the terminal works.
+
+Both can take seconds if another program does not answer. In a full-screen
+program call them from a goroutine and pass the `tui.Terminal` to `Write`.
 
 ## Help
 
@@ -305,9 +334,98 @@ HTTPS and file hyperlinks on continuation lines. Expand tabs before measuring.
 For plain text, `Next`, `Graphemes`, `Cut`, and `TrimLast` work at Unicode
 grapheme boundaries. For example, Backspace deletes all of `👩🏽‍💻` in one step.
 
+`Slice`, `Highlight` and `Pad` cut, mark and fill columns of a styled line. Use
+`Sanitize` for text from elsewhere: it removes escape sequences and invisible
+characters that could change what the reader sees.
+
+To copy what someone selects on the screen, wrap with `WrapMarked` and put
+`TextStart` after decoration such as line numbers. `Unwrap` then returns the
+text without either. The marks are invisible.
+
+The [ansi package](ansi) builds the sequences themselves: `ansi.Fg` and
+`ansi.Bg` for colors, constants such as `ansi.Bold`, and `ansi.Hyperlink`. Colors
+fall back to the 256-color palette where the terminal needs it.
+
 The segmentation tables come from Unicode 17.0. The [generator](termtext/gen.go)
 uses local Unicode data files. Builds and tests use the checked-in tables
 and boundary cases.
+
+## Markdown and source code
+
+`markdown.Render` turns CommonMark, tables, task lists and strikethrough into
+lines for a terminal. Each line fits the width and carries its own styles, so
+lines can be scrolled, cut and combined.
+
+```go
+lines := markdown.Render(source, markdown.Options{Width: 80, Theme: markdown.DefaultTheme})
+fmt.Println(strings.Join(lines, "\n"))
+```
+
+For a document that grows, such as a streamed answer, keep a
+`markdown.Renderer`. It renders only the blocks that changed since the last call.
+`markdown.Parse` returns the tree. `Options.Link` decides which destinations
+become hyperlinks, and `Options.Selectable` adds the marks for `termtext.Unwrap`.
+
+`highlight.Render(code, "go", highlight.DefaultTheme)` colors source code and
+`highlight.Tokenize` returns the tokens. About 45 languages are built in. The
+package recognizes their words and literals in one pass and does not parse them,
+so it is small and copes with excerpts. In return, it can't tell a type from a
+variable where only the context decides.
+
+A theme maps each role to an escape sequence. The default themes use the
+terminal's own 16 colors and the zero value uses none.
+
+## Full-screen interfaces
+
+The [tui package](tui) takes over the screen, reports keys, mouse, paste, focus
+and size, and draws lines. The program owns its state and its loop:
+
+```go
+terminal := tui.NewTerminal()
+if err := terminal.Start(); err != nil {
+    return err
+}
+defer terminal.Stop()
+
+list := tui.List[string]{Items: files}
+list.Find = fuzzy.NewFunc(files, func(name string) string { return name }).Find
+for {
+    width, height := terminal.Size()
+    lines := []string{"Open: " + list.Query}
+    for _, item := range list.Visible(height - 1) {
+        line := termtext.Truncate(files[item], width, "…")
+        if item == list.Current() {
+            line = ansi.Reverse + line + ansi.Reset
+        }
+        lines = append(lines, line)
+    }
+    terminal.Render(lines, nil)
+
+    switch ev := (<-terminal.Events()).(type) {
+    case tui.ResizeEvent:
+        terminal.Resized(ev.Width, ev.Height)
+    case tui.KeyEvent:
+        switch {
+        case ev.Key == tui.KeyEsc:
+            return nil
+        case ev.Key == tui.KeyCtrl && ev.Rune == 'z':
+            terminal.Suspend()
+        default:
+            list.HandleKey(ev)
+        }
+    }
+}
+```
+
+`Render` writes only the lines that changed. `List` and `Scroll` keep track of
+the cursor, the query and the visible rows, and leave the look to the program.
+`Overlay` draws a panel on top of a frame, `Center` places it and `Box` gives it
+a border. `NewVirtualTerminal` runs a program against other streams in tests.
+
+Ctrl+Z arrives as a key. Call `Suspend` for it to do what it does elsewhere: the
+program stops, and draws its screen again once the shell continues it.
+
+Run `go run ./cmd/demo tui README.md` for a small reader that uses all of them.
 
 ## Shell completion
 

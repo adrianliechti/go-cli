@@ -1,5 +1,7 @@
-// Package pty opens pseudo-terminals on Linux and macOS and starts commands
-// attached to them. Other platforms return [ErrUnsupported].
+// Package pty runs programs in terminals of their own: [StartTerminal] on
+// Linux, macOS and Windows. The functions that work with files, [Open], [Start]
+// and those for sizes, are for Linux and macOS. They return [ErrUnsupported]
+// elsewhere, as a pseudo console of Windows is not a file.
 package pty
 
 import (
@@ -9,7 +11,7 @@ import (
 	"syscall"
 )
 
-// ErrUnsupported is returned on platforms without a PTY implementation.
+// ErrUnsupported is returned for what a platform does not have.
 var ErrUnsupported = errors.ErrUnsupported
 
 // Winsize specifies the terminal dimensions in cells and optionally pixels.

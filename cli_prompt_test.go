@@ -43,10 +43,10 @@ func scriptedPrompt(input string) (*prompt, *strings.Builder) {
 	return &prompt{keys: newKeyReader(strings.NewReader(input)), out: out, width: 40, height: 6}, out
 }
 
-func paste(text string) string { return "\x1b[200~" + text + "\x1b[201~" }
+func pasted(text string) string { return "\x1b[200~" + text + "\x1b[201~" }
 
 func TestInputAndConfirmPaste(t *testing.T) {
-	p, out := scriptedPrompt(paste("first\r\nsecond\t👨‍👩‍👧‍👦") + "\x7f!\r" + paste("y\r") + "n")
+	p, out := scriptedPrompt(pasted("first\r\nsecond\t👨‍👩‍👧‍👦") + "\x7f!\r" + pasted("y\r") + "n")
 	answer, err := p.input("Name", "unknown")
 	if err != nil || answer != "first second !" {
 		t.Fatalf("input = %q, %v", answer, err)
@@ -75,7 +75,7 @@ func TestInputAndConfirmPaste(t *testing.T) {
 }
 
 func TestTextPasteAndEditing(t *testing.T) {
-	p, out := scriptedPrompt("\x1b[A" + paste("first\r\nsecond\tline\x04\x03\rthird👩🏽‍💻") + "\x7f\r\x7f\x1b[B!\x04")
+	p, out := scriptedPrompt("\x1b[A" + pasted("first\r\nsecond\tline\x04\x03\rthird👩🏽‍💻") + "\x7f\r\x7f\x1b[B!\x04")
 	s, err := p.text("Message", "title: \nfooter")
 	if err != nil || s != "title: first\nsecond\tline\nthird\nfooter!" {
 		t.Errorf("text = %q, %v", s, err)
@@ -86,7 +86,7 @@ func TestTextPasteAndEditing(t *testing.T) {
 	// Pasting a large block must not redraw each character or scroll away
 	// the rows that will be erased on the next key.
 	large := strings.Repeat(strings.Repeat("東京", 80)+"\n", 200)
-	p, out = scriptedPrompt(paste(large) + "\x04")
+	p, out = scriptedPrompt(pasted(large) + "\x04")
 	p.width, p.height = 24, 4
 	if s, err := p.text("Message", ""); err != nil || s != large {
 		t.Errorf("pasted %d bytes, expected %d, err=%v", len(s), len(large), err)
@@ -146,7 +146,7 @@ func TestFileNavigationAndFilter(t *testing.T) {
 	if !slices.Equal(names, []string{"..", "data", "A.json", "z.json"}) {
 		t.Fatalf("entries: %q", names)
 	}
-	p, out := scriptedPrompt("dat\x1b[C\x1b[D\x1b[B\r" + paste("☕️\n") + "\r")
+	p, out := scriptedPrompt("dat\x1b[C\x1b[D\x1b[B\r" + pasted("☕️\n") + "\r")
 	got, err := p.file("Config", []string{".json"})
 	if err != nil || got != filepath.Join(dir, "data", "☕️.JSON") || strings.Contains(out.String(), ".secret") {
 		t.Errorf("file = %q, %v", got, err)

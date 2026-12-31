@@ -12,7 +12,7 @@ import (
 	"github.com/adrianliechti/go-cli/internal/termfd"
 )
 
-// Supported reports whether this platform has a PTY implementation.
+// Supported reports whether this platform has terminals for programs.
 const Supported = true
 
 // StartWithSize is like [Start] but applies size, if supplied, before the

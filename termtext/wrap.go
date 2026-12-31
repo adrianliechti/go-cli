@@ -15,7 +15,9 @@ import (
 // Each line closes and reopens SGR styles and supported OSC 8 hyperlinks
 // as needed. Other escape sequences are omitted. For nonpositive columns
 // Wrap returns the input unchanged as a single element.
-func Wrap(text string, columns int) []string {
+func Wrap(text string, columns int) []string { return wrap(text, columns, false) }
+
+func wrap(text string, columns int, marked bool) []string {
 	if columns <= 0 {
 		return []string{text}
 	}
@@ -27,6 +29,7 @@ func Wrap(text string, columns int) []string {
 	offset := 0
 	for raw := range strings.SplitSeq(plain, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
+		mark := ""
 		for start := 0; ; {
 			end, next := wrapCut(line[start:], columns)
 			if end > 0 || start+next == len(line) {
@@ -34,7 +37,13 @@ func Wrap(text string, columns int) []string {
 				if len(plain) != len(text) && end > 0 {
 					part = cursor.render(offset+start, offset+start+end)
 				}
-				lines = append(lines, part)
+				lines = append(lines, mark+part)
+			}
+			if marked {
+				mark = afterWord
+				if next > end {
+					mark = afterSpace
+				}
 			}
 			start += next
 			if start == len(line) {
@@ -115,13 +124,17 @@ func (c *wrapCursor) render(start, end int) string {
 	b.Write(c.sgr)
 	b.WriteString(c.link)
 	c.advance(end, &b)
+	c.close(&b)
+	return b.String()
+}
+
+func (c *wrapCursor) close(b *strings.Builder) {
 	if c.link != "" {
 		b.WriteString(closeLink)
 	}
 	if len(c.sgr) > 0 {
 		b.WriteString("\x1b[0m")
 	}
-	return b.String()
 }
 
 // advance skips discarded whitespace or copies a visible span. With a nil

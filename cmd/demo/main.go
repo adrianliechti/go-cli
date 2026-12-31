@@ -21,6 +21,13 @@ func main() {
 		},
 		ValidateArgs: cli.ExactArgs(0),
 		Action:       demo,
+		Commands: []*cli.Command{{
+			Name:         "tui",
+			Usage:        "Read a Markdown file full screen",
+			ArgsUsage:    "FILE",
+			ValidateArgs: cli.ExactArgs(1),
+			Action:       read,
+		}},
 	}
 	if err := app.Run(context.Background(), os.Args); err != nil {
 		cli.Fatal(err)
