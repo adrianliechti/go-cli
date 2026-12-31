@@ -115,13 +115,17 @@ func (c *wrapCursor) render(start, end int) string {
 	b.Write(c.sgr)
 	b.WriteString(c.link)
 	c.advance(end, &b)
+	c.close(&b)
+	return b.String()
+}
+
+func (c *wrapCursor) close(b *strings.Builder) {
 	if c.link != "" {
 		b.WriteString(closeLink)
 	}
 	if len(c.sgr) > 0 {
 		b.WriteString("\x1b[0m")
 	}
-	return b.String()
 }
 
 // advance skips discarded whitespace or copies a visible span. With a nil

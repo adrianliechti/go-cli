@@ -1,7 +1,7 @@
 # go-cli
 
-Build command-line tools with nested commands, Go flags, and interactive prompts.
-Requires Go 1.25 or later and uses `golang.org/x/term`, `golang.org/x/sys`,
+Build command-line tools with nested commands, Go flags, interactive prompts,
+and full-screen terminal interfaces. Requires Go 1.25 or later and uses `golang.org/x/term`, `golang.org/x/sys`,
 and `golang.org/x/text`.
 
 ```go
@@ -305,9 +305,87 @@ HTTPS and file hyperlinks on continuation lines. Expand tabs before measuring.
 For plain text, `Next`, `Graphemes`, `Cut`, and `TrimLast` work at Unicode
 grapheme boundaries. For example, Backspace deletes all of `👩🏽‍💻` in one step.
 
+`Slice`, `Highlight` and `Pad` cut, mark and fill columns of a styled line. Use
+`Sanitize` for text from elsewhere: it removes escape sequences and invisible
+characters that could change what the reader sees.
+
+The [ansi package](ansi) builds the sequences themselves: `ansi.Fg` and
+`ansi.Bg` for colors, constants such as `ansi.Bold`, and `ansi.Hyperlink`. Colors
+fall back to the 256-color palette where the terminal needs it.
+
 The segmentation tables come from Unicode 17.0. The [generator](termtext/gen.go)
 uses local Unicode data files. Builds and tests use the checked-in tables
 and boundary cases.
+
+## Markdown and source code
+
+`markdown.Render` turns CommonMark, tables, task lists and strikethrough into
+lines for a terminal. Each line fits the width and carries its own styles, so
+lines can be scrolled, cut and combined.
+
+```go
+lines := markdown.Render(source, markdown.Options{Width: 80, Theme: markdown.DefaultTheme})
+fmt.Println(strings.Join(lines, "\n"))
+```
+
+For a document that grows, such as a streamed answer, keep a
+`markdown.Renderer`. It renders only the blocks that changed since the last call.
+`markdown.Parse` returns the tree. `Options.Link` decides which destinations
+become hyperlinks.
+
+`highlight.Render(code, "go", highlight.DefaultTheme)` colors source code and
+`highlight.Tokenize` returns the tokens. About 45 languages are built in. The
+package recognizes their words and literals in one pass and does not parse them,
+so it is small and copes with excerpts. In return, it can't tell a type from a
+variable where only the context decides.
+
+A theme maps each role to an escape sequence. The default themes use the
+terminal's own 16 colors and the zero value uses none.
+
+## Full-screen interfaces
+
+The [tui package](tui) takes over the screen, reports keys, mouse, paste, focus
+and size, and draws lines. The program owns its state and its loop:
+
+```go
+terminal := tui.NewTerminal()
+if err := terminal.Start(); err != nil {
+    return err
+}
+defer terminal.Stop()
+
+list := tui.List[string]{Items: files}
+list.Find = fuzzy.NewFunc(files, func(name string) string { return name }).Find
+for {
+    width, height := terminal.Size()
+    lines := []string{"Open: " + list.Query}
+    for _, item := range list.Visible(height - 1) {
+        line := termtext.Truncate(files[item], width, "…")
+        if item == list.Current() {
+            line = ansi.Reverse + line + ansi.Reset
+        }
+        lines = append(lines, line)
+    }
+    terminal.Render(lines, nil)
+
+    switch ev := (<-terminal.Events()).(type) {
+    case tui.ResizeEvent:
+        terminal.Resized(ev.Width, ev.Height)
+    case tui.KeyEvent:
+        if ev.Key == tui.KeyEsc {
+            return nil
+        }
+        list.HandleKey(ev)
+    }
+}
+```
+
+`Render` writes only the lines that changed. `List` and `Scroll` keep track of
+the cursor, the query and the visible rows, and leave the look to the program.
+`Overlay` draws a panel on top of a frame, `Center` places it and `Box` gives it
+a border. `NewVirtualTerminal` runs a program against other streams in tests.
+
+Run `go run ./cmd/demo tui README.md` for a small reader that uses all of them.
 
 ## Shell completion
 

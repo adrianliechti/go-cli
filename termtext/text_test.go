@@ -103,3 +103,23 @@ func FuzzTruncate(f *testing.F) {
 		}
 	})
 }
+
+func TestSanitize(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"style", "a\x1b[31mred\x07b", "aredb"},
+		{"cursor movement", "x\x1b[?2026h\x1b[22;1H\x1b[2Ky", "xy"},
+		{"tab", "a\tb", "a  b"},
+		{"bidi override", "rm /tmp/x\u202egnihtemos\u202c", "rm /tmp/xgnihtemos"},
+		{"bidi isolate", "a\u2066hidden\u2069b", "ahiddenb"},
+		{"zero width space", "safe\u200b-command", "safe-command"},
+		{"byte order mark", "\ufeffls -la", "ls -la"},
+		{"C1 control", "a\u009bb", "ab"},
+		{"tag characters", "cmd\U000E0041\U000E007F", "cmd"},
+		{"line break", "line1\nline2", "line1\nline2"},
+		{"plain text", "echo 'héllo wörld'", "echo 'héllo wörld'"},
+	} {
+		if got := Sanitize(tc.in); got != tc.want {
+			t.Errorf("%s: Sanitize(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
