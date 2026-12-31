@@ -98,7 +98,7 @@ func TestPickerDisabledAndEmpty(t *testing.T) {
 func TestPickerPrompt(t *testing.T) {
 	items := []string{"Red\tRouge", "Orange", "Yellow", "Green", "Blue", "Purple"}
 	s := newPickerState(stringPicker("Colors", items), true)
-	p, out := scriptedPrompt("\x1b[F \x1b[H\t" + paste("bl\n") + " \r")
+	p, out := scriptedPrompt("\x1b[F \x1b[H\t" + pasted("bl\n") + " \r")
 	got, err := s.run(p)
 	if err != nil || !slices.Equal(got, []int{0, 4, 5}) {
 		t.Fatalf("multi-select = %v, %v", got, err)

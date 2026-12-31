@@ -226,6 +226,26 @@ session call `restore, err := tty.MakeRaw(os.Stdin, os.Stdout)`, check the
 error, and defer `restore()`. On Windows this also enables and restores
 virtual terminal output when stdout is a console.
 
+### Clipboard
+
+Use [clipboard](clipboard) to exchange text, files and images with other programs:
+
+```go
+// import "github.com/adrianliechti/go-cli/clipboard"
+content, err := clipboard.Read() // content.Files, content.Text, content.Image
+confirmed, err := clipboard.Write("text", os.Stdout)
+```
+
+It calls the Windows API, `osascript` and `pbcopy` on macOS, and `wl-copy`,
+`xclip` or `xsel` elsewhere. In WSL it also reaches the clipboard of Windows.
+Over SSH, inside tmux and without any of these tools `Write` asks the terminal
+to copy, with OSC 52. Terminals do not answer, so `confirmed` is false if
+nothing else did the job. `Read` returns `clipboard.ErrRemote` over SSH, where
+only pasting in the terminal works.
+
+Both can take seconds if another program does not answer. In a full-screen
+program call them from a goroutine and pass the `tui.Terminal` to `Write`.
+
 ## Help
 
 Use `Usage` for the short summary, `Description` for additional detail, and

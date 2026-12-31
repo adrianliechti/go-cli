@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/adrianliechti/go-cli/termtext"
+	"github.com/adrianliechti/go-cli/internal/paste"
 )
 
 // Key codes
@@ -100,23 +100,12 @@ func (r *keyReader) readPaste() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		chunk, done := strings.CutSuffix(chunk, "\x1b[201~")
+		chunk, done := strings.CutSuffix(chunk, paste.End)
 		text.WriteString(chunk)
 		if done {
-			break
+			return paste.Text(text.String()), nil
 		}
 	}
-	s := strings.ReplaceAll(termtext.Strip(text.String()), "\r\n", "\n")
-	return strings.Map(func(ch rune) rune {
-		switch {
-		case ch == '\r':
-			return '\n'
-		case ch != '\n' && ch != '\t' && unicode.IsControl(ch):
-			return -1
-		default:
-			return ch
-		}
-	}, s), nil
 }
 
 var lineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")

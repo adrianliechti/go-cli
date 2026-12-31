@@ -20,10 +20,12 @@ type Pos struct {
 }
 
 // Terminal gives a program the whole screen. Call its methods from a single
-// goroutine.
+// goroutine, except for Write.
 type Terminal struct {
 	in  io.Reader
 	out io.Writer
+
+	writing sync.Mutex
 
 	events   chan Event
 	done     chan struct{}
@@ -101,7 +103,15 @@ func (t *Terminal) Stop() {
 	})
 }
 
-func (t *Terminal) write(s string) { io.WriteString(t.out, s) }
+func (t *Terminal) write(s string) { io.WriteString(t, s) }
+
+// Write sends an escape sequence that shows nothing, never in the middle of a
+// frame. It is meant for clipboard.Write, which can run in the background.
+func (t *Terminal) Write(p []byte) (int, error) {
+	t.writing.Lock()
+	defer t.writing.Unlock()
+	return t.out.Write(p)
+}
 
 func (t *Terminal) Events() <-chan Event { return t.events }
 

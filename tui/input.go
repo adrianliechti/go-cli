@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/adrianliechti/go-cli/internal/paste"
 )
 
 const escTimeout = 30 * time.Millisecond
@@ -18,8 +21,7 @@ type inputReader struct {
 
 	buf           []byte
 	pasting       bool
-	paste         strings.Builder
-	pasteCR       bool
+	pasted        []byte
 	controlString byte
 	controlEscape bool
 }
@@ -66,7 +68,7 @@ func (in *inputReader) run(done <-chan struct{}) {
 
 		// A buffer holding a bare ESC (or an incomplete sequence) is ambiguous:
 		// wait briefly for the rest before treating it as an Esc keypress.
-		if in.controlString == 0 && len(in.buf) > 0 && in.buf[0] == 0x1b && !in.complete() {
+		if in.controlString == 0 && !in.pasting && len(in.buf) > 0 && in.buf[0] == 0x1b && !in.complete() {
 			timeout = time.After(escTimeout)
 		}
 
@@ -121,14 +123,6 @@ func (in *inputReader) complete() bool {
 }
 
 func (in *inputReader) emit(ev Event) {
-	if in.pasting {
-		if k, ok := ev.(KeyEvent); ok && k.Key == KeyRune && !k.Alt {
-			in.paste.WriteRune(k.Rune)
-		} else if ok && k.Key == KeyTab {
-			in.paste.WriteByte('\t')
-		}
-		return
-	}
 	select {
 	case in.events <- ev:
 	case <-in.done:
@@ -145,6 +139,10 @@ func (in *inputReader) processBareEsc() {
 
 func (in *inputReader) process() {
 	for len(in.buf) > 0 {
+		if in.pasting {
+			in.consumePaste()
+			continue
+		}
 		b := in.buf[0]
 		if in.controlString != 0 {
 			in.buf = in.buf[1:]
@@ -164,25 +162,6 @@ func (in *inputReader) process() {
 		}
 
 		in.buf = in.buf[1:]
-
-		// Pasted newlines vary by terminal and platform. Preserve CR, LF, and
-		// CRLF as one logical newline while bracketed paste mode is active.
-		if in.pasting {
-			switch b {
-			case '\r':
-				in.paste.WriteByte('\n')
-				in.pasteCR = true
-				continue
-			case '\n':
-				if !in.pasteCR {
-					in.paste.WriteByte('\n')
-				}
-				in.pasteCR = false
-				continue
-			default:
-				in.pasteCR = false
-			}
-		}
 
 		switch {
 		case b == 0x0d:
@@ -281,18 +260,28 @@ func (in *inputReader) consumeEscape() {
 		in.emit(FocusEvent{Focused: seq == "I"})
 	case seq == "200~":
 		in.pasting = true
-	case seq == "201~":
-		if in.pasting {
-			in.pasting = false
-			in.emit(PasteEvent{Text: in.paste.String()})
-		}
-		in.paste.Reset()
-		in.pasteCR = false
 	default:
 		if key, ok := decodeKey(seq); ok {
 			in.emit(key)
 		}
 	}
+}
+
+// consumePaste takes everything up to the end mark for text. An escape
+// sequence in it must not hide that mark, or no key would work any more.
+func (in *inputReader) consumePaste() {
+	from := max(len(in.pasted)-len(paste.End), 0)
+	in.pasted = append(in.pasted, in.buf...)
+	in.buf = nil
+	end := bytes.Index(in.pasted[from:], []byte(paste.End))
+	if end < 0 {
+		return
+	}
+	end += from
+	in.buf = in.pasted[end+len(paste.End):]
+	text := paste.Text(string(in.pasted[:end]))
+	in.pasting, in.pasted = false, nil
+	in.emit(PasteEvent{Text: text})
 }
 
 // consumeMouse handles SGR mouse reports ("<b;x;yM" / "<b;x;ym"): wheel

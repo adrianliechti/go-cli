@@ -1,6 +1,11 @@
 package tui
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/adrianliechti/go-cli/internal/paste"
+)
 
 func testInputReader() (*inputReader, chan Event) {
 	events := make(chan Event, 16)
@@ -128,6 +133,47 @@ func TestInputReaderBracketedPasteNormalizesNewlines(t *testing.T) {
 				t.Fatalf("event = %#v, want normalized multiline paste", event)
 			}
 		})
+	}
+}
+
+func TestPasteEndsWhateverItContains(t *testing.T) {
+	for pasted, want := range map[string]string{
+		"":                 "",
+		"one\r\ntwo":       "one\ntwo",
+		"a\x1b]0;x\nb":     "a\nb",
+		"a\x1bPq\x1b_\nb":  "a\nb",
+		"a\x1b[31mred\x1b": "ared",
+		"a\x1b[201b\x1b[2": "a",
+		"世界\x1b[200~ü":     "世界ü",
+		"\x1b[118;5u\x16":  "",
+	} {
+		input := "\x1b[200~" + pasted + paste.End + "k"
+		for split := range len(input) {
+			chunks, events, done := make(chan []byte, 2), make(chan Event, 16), make(chan struct{})
+			chunks <- []byte(input[:split])
+			chunks <- []byte(input[split:])
+			close(chunks)
+			(&inputReader{chunks: chunks, events: events, done: done}).run(done)
+			if got, ok := nextEvent(t, events).(PasteEvent); !ok || got.Text != want {
+				t.Fatalf("%q split at %d: event = %#v, want %q", pasted, split, got, want)
+			}
+			if key, ok := nextEvent(t, events).(KeyEvent); !ok || key.Rune != 'k' || len(events) != 0 {
+				t.Fatalf("%q split at %d: then %#v and %d more", pasted, split, key, len(events))
+			}
+		}
+	}
+}
+
+func TestSlowPasteIsNoEscape(t *testing.T) {
+	chunks, events, done := make(chan []byte), make(chan Event, 16), make(chan struct{})
+	go (&inputReader{chunks: chunks, events: events, done: done}).run(done)
+	defer close(done)
+	for _, chunk := range []string{"\x1b[200~one", "\x1b", "[20", "1~"} {
+		chunks <- []byte(chunk)
+		time.Sleep(2 * escTimeout)
+	}
+	if got := <-events; got != (PasteEvent{Text: "one"}) {
+		t.Fatalf("event = %#v", got)
 	}
 }
 
