@@ -41,6 +41,10 @@ type Options struct {
 	// instead of filling the lines.
 	LineBreaks bool
 
+	// Selectable adds invisible marks, with which termtext.Unwrap returns the
+	// text of selected lines without wrapping, line numbers and quote bars.
+	Selectable bool
+
 	// Link returns the hyperlink for a destination, or "" to show the
 	// destination instead. By default, a destination links to itself.
 	Link func(destination string) string
@@ -118,22 +122,36 @@ func (r *Renderer) block(node *Node, width int) []string {
 	switch node.Kind {
 	case Heading:
 		marker := styled(theme.Muted, strings.Repeat("#", node.Level))
-		return termtext.Wrap(marker+" "+r.text(node, ansi.Bold), width)
+		return r.wrap(marker+" "+r.text(node, ansi.Bold), width)
 	case Quote:
-		bar := styled(theme.Border, "│ ")
+		bar := styled(theme.Border, "│ ") + r.textStart()
 		return prefix(r.join(node.Children, width-2, false), bar, bar)
 	case List:
 		return r.list(node, width)
 	case CodeBlock:
 		return r.code(node, width)
 	case HTMLBlock:
-		return termtext.Wrap(termtext.Sanitize(node.Text), width)
+		return r.wrap(termtext.Sanitize(node.Text), width)
 	case Rule:
 		return []string{styled(theme.Border, strings.Repeat("─", min(width, 40)))}
 	case Table:
 		return r.table(node, width)
 	}
-	return termtext.Wrap(r.text(node, ""), width)
+	return r.wrap(r.text(node, ""), width)
+}
+
+func (r *Renderer) wrap(text string, width int) []string {
+	if r.Selectable {
+		return termtext.WrapMarked(text, width)
+	}
+	return termtext.Wrap(text, width)
+}
+
+func (r *Renderer) textStart() string {
+	if r.Selectable {
+		return termtext.TextStart
+	}
+	return ""
 }
 
 func (r *Renderer) list(list *Node, width int) []string {
@@ -168,15 +186,15 @@ func (r *Renderer) code(node *Node, width int) []string {
 	var lines []string
 	language, _, _ := strings.Cut(termtext.Sanitize(node.Info), " ")
 	if language != "" {
-		lines = termtext.Wrap(styled(r.Theme.Muted, language), width)
+		lines = r.wrap(styled(r.Theme.Muted, language), width)
 	}
 	source := termtext.Sanitize(strings.TrimSuffix(node.Text, "\n"))
 	code := strings.Split(highlight.Render(source, language, r.Theme.Code), "\n")
 	digits := max(3, len(fmt.Sprint(len(code))))
 	rest := styled(r.Theme.Muted, strings.Repeat(" ", digits)+"│ ")
 	for i, line := range code {
-		number := styled(r.Theme.Muted, fmt.Sprintf("%*d│ ", digits, i+1))
-		lines = append(lines, prefix(termtext.Wrap(line, max(width-digits-2, 1)), number, rest)...)
+		number := styled(r.Theme.Muted, fmt.Sprintf("%*d│ ", digits, i+1)) + r.textStart()
+		lines = append(lines, prefix(r.wrap(line, max(width-digits-2, 1)), number, rest)...)
 	}
 	return lines
 }

@@ -329,6 +329,10 @@ grapheme boundaries. For example, Backspace deletes all of `👩🏽‍💻` in 
 `Sanitize` for text from elsewhere: it removes escape sequences and invisible
 characters that could change what the reader sees.
 
+To copy what someone selects on the screen, wrap with `WrapMarked` and put
+`TextStart` after decoration such as line numbers. `Unwrap` then returns the
+text without either. The marks are invisible.
+
 The [ansi package](ansi) builds the sequences themselves: `ansi.Fg` and
 `ansi.Bg` for colors, constants such as `ansi.Bold`, and `ansi.Hyperlink`. Colors
 fall back to the 256-color palette where the terminal needs it.
@@ -351,7 +355,7 @@ fmt.Println(strings.Join(lines, "\n"))
 For a document that grows, such as a streamed answer, keep a
 `markdown.Renderer`. It renders only the blocks that changed since the last call.
 `markdown.Parse` returns the tree. `Options.Link` decides which destinations
-become hyperlinks.
+become hyperlinks, and `Options.Selectable` adds the marks for `termtext.Unwrap`.
 
 `highlight.Render(code, "go", highlight.DefaultTheme)` colors source code and
 `highlight.Tokenize` returns the tokens. About 45 languages are built in. The

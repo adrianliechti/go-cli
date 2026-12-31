@@ -222,3 +222,26 @@ func BenchmarkRenderer(b *testing.B) {
 		}
 	})
 }
+
+func TestSelectable(t *testing.T) {
+	const source = "A paragraph that is wrapped in the middle\nand has a second line.\n\n" +
+		"> Quoted text that is wrapped too.\n\n- An item that needs two lines\n  - nested\n\n" +
+		"```sh\ncurl --silent https://example.com/a/long/address\n\necho done\n```\n"
+	const want = "A paragraph that is wrapped in the middle and has a second line.\n\n" +
+		"Quoted text that is wrapped too.\n\n• An item that needs two lines\n  • nested\n\n" +
+		"sh\ncurl --silent https://example.com/a/long/address\n\necho done"
+	for width := 12; width < 80; width++ {
+		options := Options{Width: width}
+		plain := Render(source, options)
+		options.Selectable = true
+		lines := Render(source, options)
+		for i, line := range lines {
+			if termtext.Strip(line) != termtext.Strip(plain[i]) {
+				t.Fatalf("width %d: line %q, want %q", width, line, plain[i])
+			}
+		}
+		if got := termtext.Unwrap(lines, 0, width); got != want {
+			t.Fatalf("width %d:\n%s\nwant\n%s", width, got, want)
+		}
+	}
+}
