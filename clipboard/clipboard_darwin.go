@@ -13,13 +13,16 @@ func forwardedDisplay() bool { return false }
 const readScript = `
 ObjC.import("AppKit");
 const board = $.NSPasteboard.generalPasteboard;
-const content = {Files: [], Text: "", Image: null};
+const content = {};
+const files = [];
 const urls = board.readObjectsForClassesOptions($.NSArray.arrayWithObject($.NSURL.class), $());
 for (let i = 0; !urls.isNil() && i < urls.count; i++) {
 	const url = urls.objectAtIndex(i);
-	if (url.isFileURL) content.Files.push(url.path.js);
+	if (url.isFileURL) files.push(url.path.js);
 }
-if (content.Files.length === 0) {
+if (files.length > 0) {
+	content.Files = files;
+} else {
 	const text = board.stringForType("public.utf8-plain-text");
 	if (!text.isNil()) content.Text = text.js;
 	let image = board.dataForType("public.png");

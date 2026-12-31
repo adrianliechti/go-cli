@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,8 +129,14 @@ func TestSystem(t *testing.T) {
 	t.Run("files", func(t *testing.T) {
 		copyWith(t, "files", picture)
 		content, err := Read()
-		if err != nil || !slices.Equal(content.Files, []string{picture}) || content.Text != "" || len(content.Image) != 0 {
+		if err != nil || len(content.Files) != 1 || content.Text != "" || len(content.Image) != 0 {
 			t.Fatalf("Read = %q, %q, %d bytes of image, %v; want %q", content.Files, content.Text, len(content.Image), err, picture)
+		}
+		// Systems have more than one way to write the same name.
+		want, wantErr := os.Stat(picture)
+		got, gotErr := os.Stat(content.Files[0])
+		if wantErr != nil || gotErr != nil || !os.SameFile(want, got) {
+			t.Fatalf("file = %q, %v; want %q, %v", content.Files[0], gotErr, picture, wantErr)
 		}
 	})
 }
@@ -167,8 +172,9 @@ func copyWith(t *testing.T, kind, path string) {
 	switch {
 	case runtime.GOOS == "windows":
 		script := map[string]string{
-			"image": `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile($env:COPY))`,
-			"files": `Set-Clipboard -LiteralPath $env:COPY`,
+			"image":      `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile($env:COPY))`,
+			"files":      `Set-Clipboard -LiteralPath $env:COPY`,
+			"both files": `Set-Clipboard -LiteralPath $env:COPY, $env:OTHER`,
 		}[kind]
 		cmd = exec.Command("powershell.exe", "-NoProfile", "-Sta", "-Command", script)
 	case runtime.GOOS == "darwin":

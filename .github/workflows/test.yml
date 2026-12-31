@@ -28,7 +28,7 @@ jobs:
 
       - name: Clipboard
         if: runner.os != 'Linux'
-        run: go test ./clipboard -run TestSystem -count=1 -v
+        run: go test ./clipboard -run System -count=1 -v
         env:
           TEST_CLIPBOARD: 1
 
@@ -39,7 +39,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth xclip wl-clipboard sway
       - name: Clipboard with X11
         if: runner.os == 'Linux'
-        run: xvfb-run -a go test ./clipboard -run TestSystem -count=1 -v
+        run: xvfb-run -a go test ./clipboard -run System -count=1 -v
         env:
           TEST_CLIPBOARD: 1
       - name: Clipboard with Wayland
@@ -50,7 +50,7 @@ jobs:
           echo 'xwayland disable' > sway.conf
           sway -c sway.conf &
           for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.1; done
-          WAYLAND_DISPLAY=wayland-1 go test ./clipboard -run TestSystem -count=1 -v
+          WAYLAND_DISPLAY=wayland-1 go test ./clipboard -run System -count=1 -v
         env:
           TEST_CLIPBOARD: 1
           WLR_BACKENDS: headless
