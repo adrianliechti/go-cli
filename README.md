@@ -273,7 +273,9 @@ and move below the labels on narrow screens. Redirected output uses 80 columns.
 `Debug`, `Warn`, `Error` and `Failed` print to standard error. Each of the two
 only gets colors and styles if it is a terminal, so `app | grep` and
 `app 2> log` receive plain text. Without a terminal, `Run` prints the result
-but no spinner. Set `NO_COLOR` to turn colors off everywhere.
+but no spinner. Set `NO_COLOR` to get plain messages in a terminal as well.
+Output of the `markdown` and `highlight` packages depends on the theme that you
+pass instead.
 
 `RGB.Color` and `RGB.Bg` are meant for standard output and follow the same
 rules.
