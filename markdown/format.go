@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"html"
+	"slices"
 	"strings"
 )
 
@@ -73,27 +74,18 @@ func format(nodes []*Node) []*Node {
 		return nodes
 	}
 
-	type element struct {
-		name string
-		tag  *Node
-		body []*Node
+	// Tags stay in the result until their partner follows, so that those without
+	// one do not need to be put back.
+	type tag struct {
+		name  string
+		index int // in result
 	}
-	stack := []element{{}}
+	var result []*Node
+	var stack []tag
 	open := map[string]int{}
-	add := func(nodes ...*Node) {
-		top := &stack[len(stack)-1]
-		top.body = append(top.body, nodes...)
-	}
-	// drop takes the innermost element off the stack.
-	drop := func() element {
-		top := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		open[top.name]--
-		return top
-	}
 	for _, node := range nodes {
 		if node.Kind != HTML {
-			add(node)
+			result = append(result, node)
 			continue
 		}
 		name, closing := tagName(node.Text)
@@ -101,34 +93,32 @@ func format(nodes []*Node) []*Node {
 		switch {
 		case name == "" && strings.HasPrefix(node.Text, "<!--"):
 		case name == "br":
-			add(&Node{Kind: HardBreak})
+			result = append(result, &Node{Kind: HardBreak})
 		case name == "img" && attribute(node.Text, "src") != "":
 			image := &Node{Kind: Image, Destination: attribute(node.Text, "src")}
 			if alt := attribute(node.Text, "alt"); alt != "" {
 				image.Children = []*Node{{Kind: Text, Text: alt}}
 			}
-			add(image)
+			result = append(result, image)
 		case paired && !closing:
-			stack = append(stack, element{name: name, tag: node})
+			stack = append(stack, tag{name, len(result)})
 			open[name]++
+			result = append(result, node)
 		case paired && open[name] > 0:
-			for stack[len(stack)-1].name != name {
-				top := drop()
-				add(top.tag)
-				add(top.body...)
+			// Tags that are still open within the element have no partner.
+			top := tag{}
+			for top.name != name {
+				top = stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				open[top.name]--
 			}
-			top := drop()
-			add(htmlElement(kind, name, top.tag.Text, top.body))
+			body := slices.Clone(result[top.index+1:])
+			result = append(result[:top.index], htmlElement(kind, name, result[top.index].Text, body))
 		default:
-			add(node)
+			result = append(result, node)
 		}
 	}
-	for len(stack) > 1 {
-		top := drop()
-		add(top.tag)
-		add(top.body...)
-	}
-	return stack[0].body
+	return result
 }
 
 func htmlElement(kind Kind, name, tag string, body []*Node) *Node {
@@ -188,7 +178,9 @@ func htmlContent(source string) ([][]*Node, bool) {
 			n = p.htmlTag(rest)
 		}
 		if n == 0 {
-			n = 1 + strings.IndexAny(rest[1:]+"<", "<\n")
+			if n = 1 + strings.IndexAny(rest[1:], "<\n"); n == 0 {
+				n = len(rest)
+			}
 			if rest[0] == '\n' {
 				n = 1
 				if inSummary {

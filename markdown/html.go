@@ -9,7 +9,8 @@ import (
 // angle parses an autolink or an HTML tag.
 func (p *inlineParser) angle() {
 	rest := p.text[p.pos:]
-	if end := strings.IndexAny(rest, "> \n"); end > 0 && rest[end] == '>' {
+	// An autolink has no other brackets, so do not look for its end past those.
+	if end := 1 + strings.IndexAny(rest[1:], "<> \n"); end > 0 && rest[end] == '>' {
 		text := rest[1:end]
 		switch {
 		case isURI(text):

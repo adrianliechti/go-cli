@@ -3,7 +3,10 @@
 // styled terminal text.
 package markdown
 
-import "iter"
+import (
+	"iter"
+	"strings"
+)
 
 // Kind identifies a block or inline element.
 type Kind uint8
@@ -111,17 +114,22 @@ func (n *Node) walk(yield func(*Node) bool) bool {
 
 // PlainText returns the text of the node without any markup.
 func (n *Node) PlainText() string {
+	var out strings.Builder
+	n.plainText(&out)
+	return out.String()
+}
+
+func (n *Node) plainText(out *strings.Builder) {
 	switch {
 	case n.Kind == SoftBreak || n.Kind == HardBreak:
-		return "\n"
+		out.WriteByte('\n')
 	case n.Kind == FootnoteRef:
-		return "[^" + n.Text + "]"
+		out.WriteString("[^" + n.Text + "]")
 	case len(n.Children) == 0:
-		return n.Text
+		out.WriteString(n.Text)
+	default:
+		for _, child := range n.Children {
+			child.plainText(out)
+		}
 	}
-	var text string
-	for _, child := range n.Children {
-		text += child.PlainText()
-	}
-	return text
 }
