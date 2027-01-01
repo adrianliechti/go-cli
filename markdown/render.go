@@ -380,16 +380,16 @@ func (r *Renderer) inline(out *strings.Builder, nodes []*Node, style string) {
 		case HardBreak:
 			out.WriteByte('\n')
 		case Emphasis:
-			r.inline(out, node.Children, style+ansi.Italic)
+			r.inline(out, node.Children, with(style, ansi.Italic))
 		case Strong:
-			r.inline(out, node.Children, style+ansi.Bold)
+			r.inline(out, node.Children, with(style, ansi.Bold))
 		case Strike:
-			r.inline(out, node.Children, style+ansi.Strike)
+			r.inline(out, node.Children, with(style, ansi.Strike))
 		case Document:
 			r.inline(out, node.Children, style)
 		case Math:
 			formula := strings.ReplaceAll(latexText(node.Text), "\n", " ")
-			out.WriteString(styled(style+ansi.Italic, termtext.Sanitize(formula)))
+			out.WriteString(styled(with(style, ansi.Italic), termtext.Sanitize(formula)))
 		case FootnoteRef:
 			out.WriteString(r.footnote(node.Text))
 		case Code:
@@ -405,7 +405,10 @@ func (r *Renderer) inline(out *strings.Builder, nodes []*Node, style string) {
 }
 
 func (r *Renderer) link(out *strings.Builder, node *Node, style string) {
-	label := r.Theme.Accent + style
+	label := style
+	if !strings.Contains(style, r.Theme.Accent) {
+		label = r.Theme.Accent + style
+	}
 	var inner strings.Builder
 	if node.Kind == Image {
 		inner.WriteString(styled(label, "[image] "))
@@ -432,6 +435,15 @@ func (r *Renderer) link(out *strings.Builder, node *Node, style string) {
 	if destination != "" && destination != node.PlainText() {
 		out.WriteString(styled(style+r.Theme.Muted, " ("+destination+")"))
 	}
+}
+
+// with adds to a style unless it is part of it already. Otherwise, each word in
+// deeply nested emphasis would get longer and longer sequences.
+func with(style, add string) string {
+	if strings.Contains(style, add) {
+		return style
+	}
+	return style + add
 }
 
 // styled resets after the text, unless there is no style to reset.

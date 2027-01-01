@@ -669,8 +669,8 @@ func footnoteLabel(s string) int {
 	if !strings.HasPrefix(s, "[^") {
 		return 0
 	}
-	end := strings.IndexAny(s, "] \t\n")
-	if end < 3 || s[end] != ']' || end > 100 {
+	end := strings.IndexAny(s[:min(len(s), 101)], "] \t\n")
+	if end < 3 || s[end] != ']' {
 		return 0
 	}
 	return end + 1

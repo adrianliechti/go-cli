@@ -302,6 +302,8 @@ func TestExtensionsLeaveOrdinaryText(t *testing.T) {
 		"<ul>\n  <li>a &amp; b</li>\n</ul>":    "• a & b",
 		"H<sub>2</sub>O x<sup>2</sup><br>next": "H₂O x²\nnext",
 		"<a href=\"https://a.b\">c</a>":        "c",
+		"<b><i>a</b></i>c<b>":                  "<i>a</i>c<b>",
+		"<b>a<i>b<code>c</i>d":                 "<b>ab<code>cd",
 		"<b><i>a</b>":                          "<i>a",
 		"<KBD>Ctrl</KBD> <img alt=c src='d'>":  "Ctrl [image] c (d)",
 		"<h2 align=center>Name</h2>":           "Name",
@@ -334,14 +336,39 @@ func TestMath(t *testing.T) {
 }
 
 func TestLongInputIsFast(t *testing.T) {
-	for _, part := range []string{"$", "$$", "$a", `\(`, "<b>", "</b>", "[^1]", "<b></i>", "$$\n", "<summary>", `$\$`} {
+	const n = 20_000
+	sources := map[string]string{
+		"nested emphasis": strings.Repeat("**a ", n) + strings.Repeat(" b**", n),
+		"nested tags":     strings.Repeat("<b><i>", n) + "a" + strings.Repeat("</b>", n),
+		"long code":       "<code>" + strings.Repeat("a<T>", n) + "</code>",
+		"long block":      "<div>\n" + strings.Repeat("<b>a\n", n),
+	}
+	for _, part := range []string{"$", "$$", "$a", `\(`, "<b>", "</b>", "[^1]", "[^a", "<b></i>", "<!--", "$$\n", "<summary>", `$\$`} {
+		sources[part] = strings.Repeat(part, n)
+	}
+	for name, source := range sources {
 		start := time.Now()
-		Render(strings.Repeat(part, 20_000), Options{Width: 80})
+		Render(source, Options{Width: 80, Theme: DefaultTheme})
 		if took := time.Since(start); took > 3*time.Second {
-			t.Errorf("%q took %s", part, took)
+			t.Errorf("%q took %s", name, took)
 		}
 	}
 	latexText(strings.Repeat("{", 100_000))
+}
+
+// Nested elements of the same kind look the same, so there is no need to repeat
+// the sequence for each.
+func TestNestedStyles(t *testing.T) {
+	for source, want := range map[string]string{
+		"**a <b>b</b>**":           "\x1b[1ma \x1b[0m\x1b[1mb\x1b[0m",
+		"**a *b* <i>c</i>**":       "\x1b[1ma \x1b[0m\x1b[1m\x1b[3mb\x1b[0m\x1b[1m \x1b[0m\x1b[1m\x1b[3mc\x1b[0m",
+		"<s>~~a~~</s>":             "\x1b[9ma\x1b[0m",
+		"<i><b>a <i>b</i></b></i>": "\x1b[3m\x1b[1ma \x1b[0m\x1b[3m\x1b[1mb\x1b[0m",
+	} {
+		if got := strings.Join(Render(source, Options{Width: 80}), "\n"); got != want {
+			t.Errorf("%s: got %q, want %q", source, got, want)
+		}
+	}
 }
 
 func FuzzRender(f *testing.F) {

@@ -2,9 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/adrianliechti/go-cli/termtext"
+	"github.com/adrianliechti/go-cli/tty"
 )
 
 // Theme represents a color theme
@@ -142,6 +146,11 @@ func init() {
 }
 
 func detectColorMode() colorMode {
+	// See https://no-color.org
+	if os.Getenv("NO_COLOR") != "" {
+		return colorModeNone
+	}
+
 	// Check for true color support
 	colorterm := os.Getenv("COLORTERM")
 	if colorterm == "truecolor" || colorterm == "24bit" {
@@ -229,8 +238,17 @@ func rgbToAnsi256(r, g, b uint8) int {
 	return 16 + 36*ri + 6*gi + bi
 }
 
-// Color applies foreground color to text
+// Color applies foreground color to text. The text stays as it is if standard
+// output is redirected or its terminal has no colors.
 func (c RGB) Color(text string) string {
+	if !styled(os.Stdout) {
+		return text
+	}
+	return c.foreground(text)
+}
+
+// foreground is Color for text whose destination is checked by printLine.
+func (c RGB) foreground(text string) string {
 	if detectedColorMode == colorModeNone {
 		return text
 	}
@@ -244,9 +262,9 @@ func (c RGB) Color(text string) string {
 	return colorCode + text + escReset
 }
 
-// Bg applies background color to text
+// Bg applies background color to text, under the same conditions as Color.
 func (c RGB) Bg(text string) string {
-	if detectedColorMode == colorModeNone {
+	if !styled(os.Stdout) {
 		return text
 	}
 
@@ -257,6 +275,22 @@ func (c RGB) Bg(text string) string {
 		colorCode = fmt.Sprintf("\033[48;5;%dm", rgbToAnsi256(c.R, c.G, c.B))
 	}
 	return colorCode + text + escReset
+}
+
+// styled reports whether out is a terminal that shows colors and styles.
+func styled(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	return ok && detectedColorMode != colorModeNone && tty.IsTerminal(f)
+}
+
+// printLine writes a line, without its styles unless out shows them. Standard
+// output and standard error may well differ in that, so this is not known
+// before.
+func printLine(out io.Writer, line string) {
+	if !styled(out) {
+		line = termtext.Strip(line)
+	}
+	io.WriteString(out, line+"\n")
 }
 
 // Style helpers using current theme
@@ -270,35 +304,35 @@ func underline(text string) string {
 
 // Themed style helpers
 func themeText(text string) string {
-	return currentTheme.Text.Color(text)
+	return currentTheme.Text.foreground(text)
 }
 
 func themeSubtle(text string) string {
-	return currentTheme.Subtext0.Color(text)
+	return currentTheme.Subtext0.foreground(text)
 }
 
 func themeMuted(text string) string {
-	return currentTheme.Overlay0.Color(text)
+	return currentTheme.Overlay0.foreground(text)
 }
 
 func themeAccent(text string) string {
-	return currentTheme.Blue.Color(text)
+	return currentTheme.Blue.foreground(text)
 }
 
 func themeSuccess(text string) string {
-	return currentTheme.Green.Color(text)
+	return currentTheme.Green.foreground(text)
 }
 
 func themeWarning(text string) string {
-	return currentTheme.Yellow.Color(text)
+	return currentTheme.Yellow.foreground(text)
 }
 
 func themeError(text string) string {
-	return currentTheme.Red.Color(text)
+	return currentTheme.Red.foreground(text)
 }
 
 func themeHighlight(text string) string {
-	return currentTheme.Mauve.Color(text)
+	return currentTheme.Mauve.foreground(text)
 }
 
 // Cursor helpers

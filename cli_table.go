@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -97,11 +96,11 @@ func writeTable(out io.Writer, headers []string, rows [][]string) {
 	}
 
 	// Print table
-	fmt.Fprintln(out, themeMuted(topLine))
-	fmt.Fprintln(out, buildRow(headers, true))
-	fmt.Fprintln(out, themeMuted(midLine))
+	printLine(out, themeMuted(topLine))
+	printLine(out, buildRow(headers, true))
+	printLine(out, themeMuted(midLine))
 	for _, row := range rows {
-		fmt.Fprintln(out, buildRow(row, false))
+		printLine(out, buildRow(row, false))
 	}
-	fmt.Fprintln(out, themeMuted(bottomLine))
+	printLine(out, themeMuted(bottomLine))
 }

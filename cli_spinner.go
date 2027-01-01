@@ -2,13 +2,29 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"time"
 )
 
 // Spinner frames (braille dots)
 var spinnerFrames = []rune{'⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'}
 
+// Run shows a spinner while fn is running, and then whether it has failed. If
+// standard output is redirected, it only does the latter.
 func Run(title string, fn func() error) error {
+	finish := func(err error) error {
+		mark := markDone()
+		if err != nil {
+			mark = markFail()
+		}
+		printLine(os.Stdout, mark+" "+themeText(title))
+		return err
+	}
+
+	if !IsTerminal() {
+		return finish(fn())
+	}
+
 	done := make(chan error, 1)
 	go func() { done <- fn() }()
 
@@ -25,12 +41,7 @@ func Run(title string, fn func() error) error {
 		select {
 		case err := <-done:
 			clearLine()
-			if err != nil {
-				fmt.Println(markFail() + " " + themeText(title))
-			} else {
-				fmt.Println(markDone() + " " + themeText(title))
-			}
-			return err
+			return finish(err)
 		case <-ticker.C:
 			clearLine()
 			spinner := themeHighlight(string(spinnerFrames[frame]))

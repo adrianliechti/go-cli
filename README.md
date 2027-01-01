@@ -267,6 +267,19 @@ Help lists commands and flags alphabetically within each section. Inherited
 flags appear under **Global Flags**. Descriptions wrap to the terminal width
 and move below the labels on narrow screens. Redirected output uses 80 columns.
 
+## Messages and colors
+
+`Info`, `Title`, `Done`, `Fields`, `Table` and `Run` print to standard output.
+`Debug`, `Warn`, `Error` and `Failed` print to standard error. Each of the two
+only gets colors and styles if it is a terminal, so `app | grep` and
+`app 2> log` receive plain text. Without a terminal, `Run` prints the result
+but no spinner. Set `NO_COLOR` to get plain messages in a terminal as well.
+Output of the `markdown` and `highlight` packages depends on the theme that you
+pass instead.
+
+`RGB.Color` and `RGB.Bg` are meant for standard output and follow the same
+rules.
+
 ## Interactive prompts
 
 `Input`, `Confirm`, `Text`, `File`, `Select`, and `MultiSelect` use the
