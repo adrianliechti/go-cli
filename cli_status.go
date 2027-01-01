@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -18,12 +17,12 @@ func markFail() string { return themeError("✗") }
 
 // Done prints a finished step: "✓ text".
 func Done(text string) {
-	fmt.Println(markDone() + " " + themeText(text))
+	printLine(os.Stdout, markDone()+" "+themeText(text))
 }
 
 // Failed prints a failed step to standard error: "✗ text".
 func Failed(text string) {
-	os.Stderr.WriteString(markFail() + " " + themeError(text) + "\n")
+	printLine(os.Stderr, markFail()+" "+themeError(text))
 }
 
 // Fields prints label and value pairs aligned under the text of the line
@@ -34,7 +33,7 @@ func Fields(rows [][2]string) {
 		width = max(width, termtext.Width(r[0]))
 	}
 	for _, r := range rows {
-		fmt.Println("  " + themeMuted(pad(r[0], width)) + "  " + themeText(r[1]))
+		printLine(os.Stdout, "  "+themeMuted(pad(r[0], width))+"  "+themeText(r[1]))
 	}
 }
 

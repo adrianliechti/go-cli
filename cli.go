@@ -26,7 +26,7 @@ func Infof(format string, a ...any) {
 
 func Warn(v ...any) {
 	s := themeWarning(fmt.Sprint(v...))
-	os.Stderr.WriteString(s + "\n")
+	printLine(os.Stderr, s)
 }
 
 func Warnf(format string, a ...any) {
@@ -36,7 +36,7 @@ func Warnf(format string, a ...any) {
 
 func Error(v ...any) {
 	s := themeError(fmt.Sprint(v...))
-	os.Stderr.WriteString(s + "\n")
+	printLine(os.Stderr, s)
 }
 
 func Errorf(format string, a ...any) {
@@ -63,7 +63,7 @@ func must[T any](value T, err error) T {
 
 func Debug(v ...any) {
 	s := themeMuted(fmt.Sprint(v...))
-	os.Stderr.WriteString(s + "\n")
+	printLine(os.Stderr, s)
 }
 
 func Debugf(format string, a ...any) {
@@ -72,5 +72,5 @@ func Debugf(format string, a ...any) {
 }
 
 func Title(val string) {
-	fmt.Println(bold(underline(themeHighlight(val))))
+	printLine(os.Stdout, bold(underline(themeHighlight(val))))
 }
