@@ -116,7 +116,6 @@ func (s *session) run() (string, error) {
 	s.current = len(s.lines) - 1
 
 	s.view.start()
-	defer s.view.write("\x1b[?2004l")
 	var last, event keys.Event
 	for {
 		s.view.draw(s.prompt, s.text, s.pos)
@@ -162,7 +161,7 @@ func (s *session) run() (string, error) {
 func (s *session) finish(mark string) {
 	s.pos = len(s.text)
 	s.view.draw(s.prompt, s.text, s.pos)
-	s.view.write(mark + "\r\n")
+	s.view.write(mark + "\x1b[?2004l\r\n")
 }
 
 func (s *session) edit(event keys.Event) {

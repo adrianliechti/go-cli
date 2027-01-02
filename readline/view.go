@@ -74,12 +74,14 @@ func (v *view) draw(prompt, text string, pos int) {
 			out.WriteString(" \r") // terminals wrap with the next character
 		}
 	}
-	if up := len(rows) - 1 - row; up > 0 {
-		fmt.Fprintf(&out, "\x1b[%dA", up)
-	}
-	out.WriteString("\r")
-	if col > 0 {
-		fmt.Fprintf(&out, "\x1b[%dC", col)
+	if up := len(rows) - 1 - row; up > 0 || col != termtext.Width(rows[row].text) {
+		if up > 0 {
+			fmt.Fprintf(&out, "\x1b[%dA", up)
+		}
+		out.WriteString("\r")
+		if col > 0 {
+			fmt.Fprintf(&out, "\x1b[%dC", col)
+		}
 	}
 	v.write(out.String())
 	*v = view{out: v.out, size: v.size, drawn: true, prompt: prompt, text: text, pos: pos, width: size.Width, row: row, col: col}
