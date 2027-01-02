@@ -1,6 +1,9 @@
 package cli
 
-import "github.com/adrianliechti/go-cli/termtext"
+import (
+	"github.com/adrianliechti/go-cli/internal/keys"
+	"github.com/adrianliechti/go-cli/termtext"
+)
 
 // Input asks for one line. A bracketed paste inserts text with line breaks
 // and tabs replaced by spaces. Only an explicit Enter submits the answer.
@@ -25,22 +28,22 @@ func (p *prompt) input(label, placeholder string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		switch event.key {
-		case keyEnter:
+		switch event.Key {
+		case keys.Enter:
 			if buffer == "" {
 				buffer = placeholder
 			}
 			p.answered(label, buffer)
 			return buffer, nil
-		case keyPaste:
-			buffer += singleLine(event.paste)
-		case keyBackspace:
+		case keys.Paste:
+			buffer += singleLine(event.Paste)
+		case keys.Backspace:
 			buffer = termtext.TrimLast(buffer)
-		case keyCtrlU:
+		case keys.CtrlU:
 			buffer = ""
 		default:
-			if event.char >= 32 {
-				buffer += string(event.char)
+			if event.Char >= 32 {
+				buffer += string(event.Char)
 			}
 		}
 	}

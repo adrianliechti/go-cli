@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -46,8 +47,8 @@ func (view *prompt) text(label, placeholder string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		switch event.key {
-		case keyCtrlD:
+		switch event.Key {
+		case keys.CtrlD:
 			result := strings.Join(lines, "\n")
 			view.clear()
 			if label != "" {
@@ -56,24 +57,24 @@ func (view *prompt) text(label, placeholder string) (string, error) {
 			preview := termtext.Truncate(singleLine(result), 60, "...")
 			view.line(themeSuccess("> ") + themeText(preview))
 			return result, nil
-		case keyEnter, keyCtrlJ, keyShiftEnter, keyAltEnter:
+		case keys.Enter, keys.CtrlJ, keys.ShiftEnter, keys.AltEnter:
 			lines, current = insertText(lines, current, "\n")
-		case keyPaste:
-			lines, current = insertText(lines, current, event.paste)
-		case keyBackspace:
+		case keys.Paste:
+			lines, current = insertText(lines, current, event.Paste)
+		case keys.Backspace:
 			if lines[current] != "" {
 				lines[current] = termtext.TrimLast(lines[current])
 			} else if current > 0 {
 				lines = slices.Delete(lines, current, current+1)
 				current--
 			}
-		case keyUp:
+		case keys.Up:
 			current = max(0, current-1)
-		case keyDown:
+		case keys.Down:
 			current = min(len(lines)-1, current+1)
 		default:
-			if event.char >= 32 {
-				lines[current] += string(event.char)
+			if event.Char >= 32 {
+				lines[current] += string(event.Char)
 			}
 		}
 	}
@@ -87,4 +88,13 @@ func insertText(lines []string, current int, text string) ([]string, int) {
 
 func MustText(label, placeholder string) string {
 	return must(Text(label, placeholder))
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
+
+func singleLine(s string) string {
+	if !strings.ContainsAny(s, "\r\n\t") {
+		return s
+	}
+	return lineBreaks.Replace(s)
 }

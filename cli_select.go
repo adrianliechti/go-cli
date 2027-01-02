@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/go-cli/fuzzy"
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -177,23 +178,23 @@ func (s *pickerState[T]) selection() []int {
 }
 
 // handle reports whether the selection is ready to submit.
-func (s *pickerState[T]) handle(event keyEvent, rows int) bool {
-	switch event.key {
-	case keyEnter:
+func (s *pickerState[T]) handle(event keys.Event, rows int) bool {
+	switch event.Key {
+	case keys.Enter:
 		return s.multi || s.cursor >= 0
-	case keyUp:
+	case keys.Up:
 		s.move(-1)
-	case keyDown:
+	case keys.Down:
 		s.move(1)
-	case keyPageUp:
+	case keys.PageUp:
 		s.move(-rows)
-	case keyPageDown:
+	case keys.PageDown:
 		s.move(rows)
-	case keyHome:
+	case keys.Home:
 		s.move(-len(s.matches))
-	case keyEnd:
+	case keys.End:
 		s.move(len(s.matches))
-	case keySpace, keyTab:
+	case keys.Space, keys.Tab:
 		if s.multi && s.cursor >= 0 {
 			i := s.matches[s.cursor]
 			s.checked[i] = !s.checked[i]
@@ -202,21 +203,21 @@ func (s *pickerState[T]) handle(event keyEvent, rows int) bool {
 			} else {
 				s.count--
 			}
-			if event.key == keyTab {
+			if event.Key == keys.Tab {
 				s.move(1)
 			}
-		} else if !s.multi && event.key == keySpace {
+		} else if !s.multi && event.Key == keys.Space {
 			s.filter(s.query + " ")
 		}
-	case keyBackspace:
+	case keys.Backspace:
 		s.filter(termtext.TrimLast(s.query))
-	case keyEscape, keyCtrlU:
+	case keys.Escape, keys.CtrlU:
 		s.filter("")
-	case keyPaste:
-		s.filter(s.query + strings.Join(strings.Fields(event.paste), " "))
+	case keys.Paste:
+		s.filter(s.query + strings.Join(strings.Fields(event.Paste), " "))
 	default:
-		if event.char >= 32 {
-			s.filter(s.query + string(event.char))
+		if event.Char >= 32 {
+			s.filter(s.query + string(event.Char))
 		}
 	}
 	return false

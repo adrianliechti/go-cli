@@ -1,5 +1,7 @@
 package cli
 
+import "github.com/adrianliechti/go-cli/internal/keys"
+
 // Confirm accepts y, n or Enter for the default. Bracketed pastes are ignored.
 func Confirm(label string, defaultValue bool) (bool, error) {
 	return withRawMode(func(p *prompt) (bool, error) {
@@ -21,13 +23,13 @@ func (p *prompt) confirm(label string, defaultValue bool) (bool, error) {
 			return false, err
 		}
 		switch {
-		case event.key == keyEnter:
+		case event.Key == keys.Enter:
 			p.answered(label, yesNo(defaultValue))
 			return defaultValue, nil
-		case event.char == 'y' || event.char == 'Y':
+		case event.Char == 'y' || event.Char == 'Y':
 			p.answered(label, "yes")
 			return true, nil
-		case event.char == 'n' || event.char == 'N':
+		case event.Char == 'n' || event.Char == 'N':
 			p.answered(label, "no")
 			return false, nil
 		}

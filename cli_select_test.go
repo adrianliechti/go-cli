@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -22,15 +23,15 @@ func TestPickerMultiSelectByIndex(t *testing.T) {
 	if s.count != 1 || !slices.Equal(s.selection(), []int{3}) {
 		t.Fatalf("initial selection = %v", s.selection())
 	}
-	s.handle(keyEvent{key: keyPaste, paste: "THIRD\n"}, 2)
-	s.handle(keyEvent{key: keySpace}, 2)
-	s.handle(keyEvent{key: keyEscape}, 2)
-	s.handle(keyEvent{key: keyTab}, 2)
+	s.handle(keys.Event{Key: keys.Paste, Paste: "THIRD\n"}, 2)
+	s.handle(keys.Event{Key: keys.Space}, 2)
+	s.handle(keys.Event{Key: keys.Escape}, 2)
+	s.handle(keys.Event{Key: keys.Tab}, 2)
 	if s.cursor != 2 || s.count != 3 {
 		t.Fatalf("tab: cursor %d, count %d", s.cursor, s.count)
 	}
 	s.filter("Cafe\u0301")
-	if !slices.Equal(s.matches, []int{3}) || !s.handle(keyEvent{key: keyEnter}, 2) {
+	if !slices.Equal(s.matches, []int{3}) || !s.handle(keys.Event{Key: keys.Enter}, 2) {
 		t.Fatalf("filtered matches = %v", s.matches)
 	}
 	if got := p.values(s.selection()); !reflect.DeepEqual(got, [][]string{{"A"}, {"C"}, {"D"}}) {
@@ -48,26 +49,26 @@ func TestPickerSearchAndNavigation(t *testing.T) {
 	if !slices.Equal(s.matches, []int{2, 1, 3, 5}) {
 		t.Fatalf("expected prefix, substrings, then subsequence, got %v", s.matches)
 	}
-	s.handle(keyEvent{key: keyPageDown}, 2)
+	s.handle(keys.Event{Key: keys.PageDown}, 2)
 	if v := p.values(s.selection()); !slices.Equal(v, []string{"Zurich"}) {
 		t.Fatal(v)
 	}
 	for _, tc := range []struct{ key, index int }{
-		{keyEnd, 3}, {keyPageUp, 1}, {keyHome, 0}, {keyUp, 0}, {keyDown, 1},
+		{keys.End, 3}, {keys.PageUp, 1}, {keys.Home, 0}, {keys.Up, 0}, {keys.Down, 1},
 	} {
-		s.handle(keyEvent{key: tc.key}, 2)
+		s.handle(keys.Event{Key: tc.key}, 2)
 		if s.cursor != tc.index {
 			t.Fatalf("key %d, want row %d, got %d", tc.key, tc.index, s.cursor)
 		}
 	}
-	s.handle(keyEvent{key: keyEscape}, 2)
-	s.handle(keyEvent{key: keyPaste, paste: "👨‍👩‍👧‍👦"}, 2)
-	s.handle(keyEvent{key: keyBackspace}, 2)
+	s.handle(keys.Event{Key: keys.Escape}, 2)
+	s.handle(keys.Event{Key: keys.Paste, Paste: "👨‍👩‍👧‍👦"}, 2)
+	s.handle(keys.Event{Key: keys.Backspace}, 2)
 	if s.query != "" || len(s.matches) != len(p.Items) {
 		t.Fatalf("Backspace: %q %v", s.query, s.matches)
 	}
 	s.filter("not here")
-	if s.handle(keyEvent{key: keyEnter}, 2) {
+	if s.handle(keys.Event{Key: keys.Enter}, 2) {
 		t.Error("accepted an empty single-select filter")
 	}
 	s.filter("Zürich")
@@ -85,8 +86,8 @@ func TestPickerDisabledAndEmpty(t *testing.T) {
 	for _, multi := range []bool{false, true} {
 		s := newPickerState(p, multi)
 		s.filter("offline")
-		s.handle(keyEvent{key: keySpace, char: ' '}, 2)
-		if len(s.selection()) != 0 || s.handle(keyEvent{key: keyEnter}, 2) != multi {
+		s.handle(keys.Event{Key: keys.Space, Char: ' '}, 2)
+		if len(s.selection()) != 0 || s.handle(keys.Event{Key: keys.Enter}, 2) != multi {
 			t.Errorf("disabled item, multi=%v: %v", multi, s.selection())
 		}
 	}

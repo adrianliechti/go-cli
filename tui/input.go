@@ -3,9 +3,7 @@ package tui
 import (
 	"bytes"
 	"io"
-	"os"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,23 +24,13 @@ type inputReader struct {
 	controlEscape bool
 }
 
-func startInput(r io.Reader, events chan<- Event, done <-chan struct{}) {
-	in := &inputReader{events: events, done: done}
-	if r == os.Stdin {
-		in.chunks = stdinChunks()
-	} else {
-		in.chunks = readChunks(r, done)
-	}
-	go in.run(done)
-}
-
-// A read that waits for a key cannot be called off, so terminals that follow
-// one another share it.
-var stdinChunks = sync.OnceValue(func() <-chan []byte { return readChunks(os.Stdin, nil) })
-
-func readChunks(r io.Reader, done <-chan struct{}) <-chan []byte {
-	chunks := make(chan []byte, 8)
+// startInput sends the events from r until done. The returned channel is closed
+// once nothing reads from r any more.
+func startInput(r io.Reader, events chan<- Event, done <-chan struct{}) <-chan struct{} {
+	chunks, stopped := make(chan []byte, 8), make(chan struct{})
 	go func() {
+		defer close(stopped)
+		defer close(chunks)
 		for {
 			b := make([]byte, 4096)
 			n, err := r.Read(b)
@@ -54,12 +42,13 @@ func readChunks(r io.Reader, done <-chan struct{}) <-chan []byte {
 				}
 			}
 			if err != nil {
-				close(chunks)
 				return
 			}
 		}
 	}()
-	return chunks
+	in := &inputReader{chunks: chunks, events: events, done: done}
+	go in.run(done)
+	return stopped
 }
 
 func (in *inputReader) run(done <-chan struct{}) {

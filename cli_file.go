@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/go-cli/fuzzy"
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -152,46 +153,46 @@ func (view *prompt) file(label string, types []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		switch event.key {
-		case keyEnter, keyRight:
+		switch event.Key {
+		case keys.Enter, keys.Right:
 			if len(entries) == 0 {
 				continue
 			}
 			entry := entries[cursor]
 			if entry.isDir {
 				navigate(entry.path)
-			} else if event.key == keyEnter {
+			} else if event.Key == keys.Enter {
 				result := entry.path
 				view.clear()
 				view.line(prompt)
 				view.line(themeSuccess("> ") + themeText(tailText(singleLine(termtext.Strip(result)), view.width-2)))
 				return result, nil
 			}
-		case keyUp:
+		case keys.Up:
 			cursor = max(0, cursor-1)
-		case keyDown:
+		case keys.Down:
 			cursor = max(0, min(len(entries)-1, cursor+1))
-		case keyPageUp:
+		case keys.PageUp:
 			cursor = max(0, cursor-rows)
-		case keyPageDown:
+		case keys.PageDown:
 			cursor = max(0, min(len(entries)-1, cursor+rows))
-		case keyLeft:
+		case keys.Left:
 			if !isRootDir(dir) {
 				navigate(filepath.Dir(dir))
 			}
-		case keyHome:
+		case keys.Home:
 			if home != "" {
 				navigate(home)
 			}
-		case keyPaste:
-			search(filter + strings.Join(strings.Fields(event.paste), " "))
-		case keyBackspace:
+		case keys.Paste:
+			search(filter + strings.Join(strings.Fields(event.Paste), " "))
+		case keys.Backspace:
 			search(termtext.TrimLast(filter))
-		case keyEscape, keyCtrlU:
+		case keys.Escape, keys.CtrlU:
 			search("")
 		default:
-			if event.char >= 32 {
-				search(filter + string(event.char))
+			if event.Char >= 32 {
+				search(filter + string(event.Char))
 			}
 		}
 	}

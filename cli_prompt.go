@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 	"github.com/adrianliechti/go-cli/tty"
 )
@@ -16,7 +17,8 @@ import (
 // reading the same input stream.
 var terminalInput struct {
 	sync.Mutex
-	keys *keyReader
+	file *os.File
+	keys *keys.Reader
 }
 
 func withRawMode[T any](fn func(*prompt) (T, error)) (result T, err error) {
@@ -36,8 +38,12 @@ func withRawMode[T any](fn func(*prompt) (T, error)) (result T, err error) {
 		fmt.Print("\x1b[?2004h")
 		defer fmt.Print("\x1b[?2004l")
 	}
-	if terminalInput.keys == nil || terminalInput.keys.file != os.Stdin {
-		terminalInput.keys = newKeyReader(os.Stdin)
+	if terminalInput.file != os.Stdin {
+		reader, err := tty.NewReader(os.Stdin)
+		if err != nil {
+			return result, err
+		}
+		terminalInput.file, terminalInput.keys = os.Stdin, keys.NewReader(reader)
 	}
 	return fn(&prompt{keys: terminalInput.keys, out: os.Stdout, width: 80, height: 23})
 }
@@ -45,7 +51,7 @@ func withRawMode[T any](fn func(*prompt) (T, error)) (result T, err error) {
 // Leave the row below the prompt for the cursor so that scrolling never
 // moves the top of the prompt off-screen.
 type prompt struct {
-	keys          *keyReader
+	keys          *keys.Reader
 	out           io.Writer
 	width, height int
 	lines         int
@@ -76,9 +82,9 @@ func (v *prompt) clear() {
 	}
 }
 
-func (v *prompt) read() (keyEvent, error) {
-	event, err := v.keys.read()
-	if event.key == keyCtrlC {
+func (v *prompt) read() (keys.Event, error) {
+	event, err := v.keys.Read()
+	if event.Key == keys.CtrlC {
 		err = ErrUserAborted
 	}
 	if err != nil {

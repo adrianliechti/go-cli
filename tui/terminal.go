@@ -32,6 +32,8 @@ type Terminal struct {
 	done     chan struct{}
 	stopOnce sync.Once
 	restore  func() error // from raw mode
+	reader   *tty.Reader  // of in, if that is a file
+	stopped  <-chan struct{}
 	unwatch  func()
 
 	width  int
@@ -77,7 +79,17 @@ func NewVirtualTerminal(in io.Reader, out io.Writer, width, height int) *Termina
 // Start takes over the screen and begins to send events. Defer Stop to give
 // the screen back.
 func (t *Terminal) Start() error {
+	if in, _ := t.files(); in != nil {
+		reader, err := tty.NewReader(in)
+		if err != nil {
+			return err
+		}
+		t.reader = reader
+	}
 	if err := t.enter(); err != nil {
+		if t.reader != nil {
+			t.reader.Close()
+		}
 		return err
 	}
 	if in, out := t.files(); in != nil && out != nil {
@@ -85,7 +97,11 @@ func (t *Terminal) Start() error {
 		t.unwatch = cancel
 		go t.watchResize(tty.WatchSize(ctx, out, in), tty.Size{Width: t.width, Height: t.height})
 	}
-	startInput(t.in, t.events, t.done)
+	input := t.in
+	if t.reader != nil {
+		input = t.reader
+	}
+	t.stopped = startInput(input, t.events, t.done)
 	return nil
 }
 
@@ -93,6 +109,14 @@ func (t *Terminal) Start() error {
 func (t *Terminal) Stop() {
 	t.stopOnce.Do(func() {
 		close(t.done)
+		if t.reader != nil {
+			// The next key belongs to whatever follows this program.
+			t.reader.Cancel()
+			if t.stopped != nil {
+				<-t.stopped
+			}
+			t.reader.Close()
+		}
 		if t.unwatch != nil {
 			t.unwatch()
 		}

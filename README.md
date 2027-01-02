@@ -230,6 +230,10 @@ session call `restore, err := tty.MakeRaw(os.Stdin, os.Stdout)`, check the
 error, and defer `restore()`. On Windows this also enables and restores
 virtual terminal output when stdout is a console.
 
+A read from a terminal waits until the user types something, and then takes input
+that was meant for somebody else. `tty.NewReader(os.Stdin)` returns a reader with
+a `Cancel` method, which ends such a read.
+
 `tty.IsLight(os.Stdin, os.Stdout)` reports whether the background is light, for
 a program to choose its colors. It asks the terminal and falls back to
 `COLORFGBG`. Call it before anything else reads the input. On Windows, only the
@@ -318,6 +322,37 @@ ports, err := targets.MultiSelect() // []int
 
 `targets.Select()` returns a single `int`. `MaxRows` caps the visible list
 and defaults to eight rows.
+
+### Editing lines
+
+[readline](readline) is for a program with a prompt of its own, such as a shell.
+The user edits the line with the keys of Bash: arrows, Ctrl+A, Ctrl+E, Ctrl+W,
+Alt+B and so on. Up and Down go through the history, Ctrl+R searches it and Tab
+completes.
+
+```go
+// import "github.com/adrianliechti/go-cli/readline"
+editor := readline.Editor{Complete: func(line string, pos int) (int, []string) {
+    start := strings.LastIndex(line[:pos], " ") + 1
+    return start, namesWith(line[start:pos]) // each replaces line[start:pos]
+}}
+for {
+    line, err := editor.Read(ctx, "> ")
+    if errors.Is(err, readline.ErrInterrupt) {
+        continue // Ctrl+C
+    }
+    if err != nil {
+        return err // io.EOF after Ctrl+D
+    }
+    editor.History = append(editor.History, line)
+    run(line)
+}
+```
+
+A pasted text or an entry of the history can have several lines. Enter submits
+all of them. `Read` restores the terminal before it returns and leaves input
+after the line to the program that `run` starts. Redirected input is read line
+by line.
 
 ### Fuzzy search
 

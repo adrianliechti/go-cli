@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/adrianliechti/go-cli/internal/keys"
 	"github.com/adrianliechti/go-cli/termtext"
 )
 
@@ -40,7 +41,7 @@ func TestPromptViewport(t *testing.T) {
 
 func scriptedPrompt(input string) (*prompt, *strings.Builder) {
 	out := new(strings.Builder)
-	return &prompt{keys: newKeyReader(strings.NewReader(input)), out: out, width: 40, height: 6}, out
+	return &prompt{keys: keys.NewReader(strings.NewReader(input)), out: out, width: 40, height: 6}, out
 }
 
 func pasted(text string) string { return "\x1b[200~" + text + "\x1b[201~" }
